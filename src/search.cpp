@@ -111,8 +111,20 @@ int correction_value(const Worker& w, const Position& pos, const Stack* const ss
 
 // Add correctionHistory value to raw staticEval and guarantee evaluation
 // does not hit the tablebase range.
+int baseMult = 1024;
+TUNE(SetRange(256, 4096), baseMult);
+
+int normal1 = 100;
+TUNE(SetRange(-1024, 1024), normal1);
+
+int normal2 = -100;
+TUNE(SetRange(-1024, 1024), normal2);
+
+int div = 0;
+TUNE(SetRange(-2048, 2048), div);
+
 Value to_corrected_static_eval(const Value v, const int cv) {
-    return std::clamp(v + cv / 131072, VALUE_TB_LOSS_IN_MAX_PLY + 1, VALUE_TB_WIN_IN_MAX_PLY - 1);
+    return std::clamp(v + (cv * (baseMult / 1024 + (abs(v - normal_1) + abs(v - normal_2) - abs(normal_1 - normal_2)) / 2 * (div / 1024)) / 131072), VALUE_TB_LOSS_IN_MAX_PLY + 1, VALUE_TB_WIN_IN_MAX_PLY - 1);
 }
 
 void update_correction_history(const Position& pos,
