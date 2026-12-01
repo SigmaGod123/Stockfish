@@ -124,7 +124,7 @@ int div = 0;
 TUNE(SetRange(-2048, 2048), div);
 
 Value to_corrected_static_eval(const Value v, const int cv) {
-    return std::clamp(v + (cv * (baseMult / 1024 + (abs(v - normal_1) + abs(v - normal_2) - abs(normal_1 - normal_2)) / 2 * (div / 1024)) / 131072), VALUE_TB_LOSS_IN_MAX_PLY + 1, VALUE_TB_WIN_IN_MAX_PLY - 1);
+    return std::clamp(v + (cv * (baseMult / 1024 + (abs(v - normal1) + abs(v - normal2) - abs(normal1 - normal2)) / 2 * (div / 1024)) / 131072), VALUE_TB_LOSS_IN_MAX_PLY + 1, VALUE_TB_WIN_IN_MAX_PLY - 1);
 }
 
 void update_correction_history(const Position& pos,
