@@ -111,6 +111,8 @@ int correction_value(const Worker& w, const Position& pos, const Stack* const ss
 
 // Add correctionHistory value to raw staticEval and guarantee evaluation
 // does not hit the tablebase range.
+// Add correctionHistory value to raw staticEval and guarantee evaluation
+// does not hit the tablebase range.
 int baseMult = 1024;
 TUNE(SetRange(256, 4096), baseMult);
 
@@ -124,7 +126,21 @@ int div = 0;
 TUNE(SetRange(-2048, 2048), div);
 
 Value to_corrected_static_eval(const Value v, const int cv) {
-    return std::clamp(v + (cv * (baseMult / 1024 + (abs(v - normal1) + abs(v - normal2) - abs(normal1 - normal2)) / 2 * (div / 1024)) / 131072), VALUE_TB_LOSS_IN_MAX_PLY + 1, VALUE_TB_WIN_IN_MAX_PLY - 1);
+    const int64_t v64 = static_cast<int64_t>(v);
+    const int64_t hinge =
+      (static_cast<int64_t>(std::abs(v64 - normal1)) + static_cast<int64_t>(std::abs(v64 - normal2))
+       - static_cast<int64_t>(std::abs(static_cast<int64_t>(normal1) - normal2)))
+      / 2;
+
+    const int64_t scaled =
+      (static_cast<int64_t>(cv) * baseMult + ((static_cast<int64_t>(cv) * hinge) / 1024) * div)
+      / 1024;
+
+    const int64_t delta  = scaled / 131072;
+    const int64_t minVal = static_cast<int64_t>(VALUE_TB_LOSS_IN_MAX_PLY) + 1;
+    const int64_t maxVal = static_cast<int64_t>(VALUE_TB_WIN_IN_MAX_PLY) - 1;
+
+    return static_cast<Value>(std::clamp(v64 + delta, minVal, maxVal));
 }
 
 void update_correction_history(const Position& pos,
