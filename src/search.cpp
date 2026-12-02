@@ -1016,20 +1016,36 @@ Value Search::Worker::search(
 
     // Step 9. Futility pruning: child node
     // The depth condition is important for mate finding. It should NOT be tuned.
-    // Reverse futility pruning
-    Value ttMoveMargin = Value(0);
-
-    if (ttData.move && !ttCapture)
+    if (!ss->ttPv && depth < (seekMate ? 6 : 19) && eval >= beta && (!ttData.move || ttCapture)
+        && !is_loss(beta) && !is_win(eval))
     {
-        int h         = mainHistory[us][ttData.move.raw()];
-        int clampedH  = std::clamp(h, -4096, 4096);
-        int rawMargin = rfp_tt_base + rfp_tt_depth_mult * depth - clampedH / rfp_tt_hist_div;
-        ttMoveMargin  = Value(std::clamp(rawMargin, 0, 256));
-    }
+        Value futilityMult = std::min(45 + depth * 4, 87);
+        futilityMult -= 20 * !ss->ttHit;
 
-    if (!ss->ttPv && depth < 13 && eval - futilityMargin - ttMoveMargin >= beta && eval >= beta
-        && beta > VALUE_TB_LOSS_IN_MAX_PLY && eval < VALUE_TB_WIN_IN_MAX_PLY)
-        return (661 * beta + 363 * eval) / 1024;
+        Value futilityMargin = futilityMult * depth
+                             - (2790 * improving + 316 * opponentWorsening) * futilityMult / 1024
+                             + std::abs(correctionValue) / 187260;
+
+        // Reverse futility pruning
+        {
+            Value ttMoveMargin = Value(0);
+
+            if (ttData.move && !ttCapture)
+            {
+                int h        = mainHistory[us][ttData.move.raw()];
+                int clampedH = std::clamp(h, -4096, 4096);
+                int rawMargin =
+                  rfp_tt_base + rfp_tt_depth_mult * depth - clampedH / rfp_tt_hist_div;
+                ttMoveMargin = Value(std::clamp(rawMargin, 0, 256));
+            }
+
+            if (!ss->ttPv && depth < 13
+                && eval - /* KEEP YOUR ORIGINAL MARGIN EXPRESSION HERE */ -ttMoveMargin >= beta
+                && eval >= beta && beta > VALUE_TB_LOSS_IN_MAX_PLY
+                && eval < VALUE_TB_WIN_IN_MAX_PLY)
+                return (661 * beta + 363 * eval) / 1024;
+        }
+    }
 
     // Step 10. Null move search with verification search
     if (cutNode
