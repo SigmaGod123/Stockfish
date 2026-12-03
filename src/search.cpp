@@ -1040,7 +1040,7 @@ Value Search::Worker::search(
             }
 
             if (!ss->ttPv && depth < 13
-                && eval - /* KEEP YOUR ORIGINAL MARGIN EXPRESSION HERE */ -ttMoveMargin >= beta
+                && eval - futilityMargin -ttMoveMargin >= beta
                 && eval >= beta && beta > VALUE_TB_LOSS_IN_MAX_PLY
                 && eval < VALUE_TB_WIN_IN_MAX_PLY)
                 return (661 * beta + 363 * eval) / 1024;
