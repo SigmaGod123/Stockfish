@@ -2069,22 +2069,25 @@ void update_continuation_histories(Stack* ss, Piece pc, Square to, int bonus) {
     }
 }
 
-int bonus_threshold_1 = 950;
+int bonus_threshold_1 = 558;
 TUNE(SetRange(256, 4096), bonus_threshold_1);
 
-int bonus_threshold_2 = 2974;
+int bonus_threshold_2 = 4064;
 TUNE(SetRange(1024, 8192), bonus_threshold_2);
 
-int mult_low = 424;
+int bonus_threshold_3 = -5;
+TUNE(SetRange(256, -4096), bonus_threshold_3);
+
+int mult_low = 398;
 TUNE(SetRange(128, 1024), mult_low);
 
-int mult_mid = 745;
+int mult_mid = 804;
 TUNE(SetRange(256, 1280), mult_mid);
 
-int mult_high = 1056;
+int mult_high = 1077;
 TUNE(SetRange(512, 1536), mult_high);
 
-int mult_top = 1289;
+int mult_top = 1217;
 TUNE(SetRange(768, 2048), mult_top);
 
 // Updates move sorting heuristics
@@ -2100,7 +2103,7 @@ void update_quiet_histories(
 
     update_continuation_histories(ss, pos.moved_piece(move), move.to_sq(), bonus * 795 / 1024);
 
-    int pawn_mult = bonus <= -5 ? mult_low
+    int pawn_mult = bonus <= bonus_threshold_3 ? mult_low
                                 : (bonus < bonus_threshold_1
                                      ? mult_mid
                                      : (bonus < bonus_threshold_2 ? mult_high : mult_top));
