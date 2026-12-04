@@ -2069,16 +2069,24 @@ void update_continuation_histories(Stack* ss, Piece pc, Square to, int bonus) {
     }
 }
 
+// Updates move sorting heuristics
+
 void update_quiet_histories(
- 
+  const Position& pos, Stack* ss, Search::Worker& workerThread, Move move, int bonus) {
+
+    Color us = pos.side_to_move();
+    workerThread.mainHistory[us][move.raw()] << bonus;  // Untuned to prevent duplicate effort
+
+    if (ss->ply < LOW_PLY_HISTORY_SIZE)
+        workerThread.lowPlyHistory[ss->ply][move.raw()] << bonus * 734 / 1024;
+
     update_continuation_histories(ss, pos.moved_piece(move), move.to_sq(), bonus * 795 / 1024);
- 
-    int pawn_mult =
-    bonus <= -5 ? 398 : (bonus < 558 ? 804 : (bonus < 4064 ? 1077 : 1217));
+
+    int pawn_mult = bonus <= -5 ? 398 : (bonus < 558 ? 804 : (bonus < 4064 ? 1077 : 1217));
 
     workerThread.sharedHistory.pawn_entry(pos)[pos.moved_piece(move)][move.to_sq()]
-     << bonus * (bonus > -5 ? 1056 : 423) / 1024;
-     << bonus * pawn_mult / 1024;
+      << bonus * (bonus > -5 ? 1056 : 423) / 1024;
+    << bonus * pawn_mult / 1024;
 }
 
 // When playing with strength handicap, choose the best move among a set of
