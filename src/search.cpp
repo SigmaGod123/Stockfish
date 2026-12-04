@@ -2085,8 +2085,7 @@ void update_quiet_histories(
     int pawn_mult = bonus <= -5 ? 398 : (bonus < 558 ? 804 : (bonus < 4064 ? 1077 : 1217));
 
     workerThread.sharedHistory.pawn_entry(pos)[pos.moved_piece(move)][move.to_sq()]
-      << bonus * (bonus > -5 ? 1056 : 423) / 1024;
-    << bonus * pawn_mult / 1024;
+      << bonus * pawn_mult / 1024;
 }
 
 // When playing with strength handicap, choose the best move among a set of
