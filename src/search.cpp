@@ -92,8 +92,8 @@ const std::array<int, MAX_MOVES> reductions = [] {
 // (*Scaler) All tuned parameters at time controls shorter than
 // optimized for require verifications at longer time controls.
 
-int lmrReMargin = 240;
-TUNE(lmrReMargin, (0, 2048))
+int lmrReMargin = 320;
+TUNE(SetRange(0, 2048), lmrReMargin);
 
 int correction_value(const Worker& w, const Position& pos, const Stack* const ss) {
     const auto  m      = (ss - 1)->currentMove;
@@ -1412,6 +1412,17 @@ moves_loop:  // When in check, search starts here
             value         = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, d, true);
             ss->reduction = 0;
 
+            // Re-search at intermediate depth when the reduced search fails low but is
+            // close to alpha, then verify any fail-high at full depth like the normal path.
+            if (value <= alpha && newDepth - d >= 2 && value > alpha - static_cast<double>(lmrReMargin) / 8)
+            {
+                const int   red = newDepth - d;
+                const Depth rd  = newDepth - 1 - (red > 2) - (red > 4);
+                value           = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, rd, true);
+                if (value > alpha)
+                    d = rd;
+            }
+
             // Do a full-depth search when reduced LMR search fails high
             // (*Scaler) Shallower searches here don't scale well
             if (value > alpha)
@@ -1428,21 +1439,6 @@ moves_loop:  // When in check, search starts here
 
                 // Post LMR continuation history updates
                 update_continuation_histories(ss, movedPiece, move.to_sq(), 1305);
-            }
-            else if (value > alpha - lmrReMargin and reduction > 1)
-            {
-                if (reduction > 4)
-                {
-                    value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, newDepth - 3, !cutNode);
-                }
-                else if (reduction > 2)
-                {
-                    value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, newDepth - 2, !cutNode);
-                }
-                else
-                {
-                    value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, newDepth - 1, !cutNode);
-                }
             }
         }
 
