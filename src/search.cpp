@@ -93,7 +93,6 @@ const std::array<int, MAX_MOVES> reductions = [] {
 // optimized for require verifications at longer time controls.
 
 int lmrReMargin = 320;
-TUNE(SetRange(0, 2048), lmrReMargin);
 
 int correction_value(const Worker& w, const Position& pos, const Stack* const ss) {
     const auto  m      = (ss - 1)->currentMove;
