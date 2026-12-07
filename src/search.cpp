@@ -92,6 +92,9 @@ const std::array<int, MAX_MOVES> reductions = [] {
 // (*Scaler) All tuned parameters at time controls shorter than
 // optimized for require verifications at longer time controls.
 
+int lmrReMargin = 240;
+TUNE(lmrReMargin, (0, 2048))
+
 int correction_value(const Worker& w, const Position& pos, const Stack* const ss) {
     const auto  m      = (ss - 1)->currentMove;
     const auto& shared = w.sharedHistory;
@@ -1425,6 +1428,21 @@ moves_loop:  // When in check, search starts here
 
                 // Post LMR continuation history updates
                 update_continuation_histories(ss, movedPiece, move.to_sq(), 1305);
+            }
+            else if (value > alpha - lmrReMargin and reduction > 1)
+            {
+                if (reduction > 4)
+                {
+                    value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, newDepth - 3, !cutNode);
+                }
+                else if (reduction > 2)
+                {
+                    value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, newDepth - 2, !cutNode);
+                }
+                else
+                {
+                    value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, newDepth - 1, !cutNode);
+                }
             }
         }
 
