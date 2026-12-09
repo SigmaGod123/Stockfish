@@ -1107,8 +1107,30 @@ Value Search::Worker::search(
         }
         // If the null move search only just failed low, a real move is likely
         // to hold beta, so search the rest of the node one ply shallower.
-        else if (nullValue < beta && nullValue >= beta - 57 && depth >= 2)
-            depth--;
+        else
+        {
+            // Base margin is 57 (tuned in Stockfish master), but reduced to balance other increments.
+            int nearMissMargin = 52;
+
+            // 1. Static eval adjustment: higher eval relative to beta means a real move
+            //    is even more likely to push the score over beta.
+            nearMissMargin += (ss->staticEval - beta) / 8;
+
+            // 2. TT move proxy: presence of a TT move indicates strong move ordering
+            //    at the top of this node's move list.
+            if (ttData.move)
+                nearMissMargin += 15;
+
+            // 3. History / statScore proxy: use the parent node's statScore (or clamp it)
+            //    to gauge tactical/quiet momentum entering this node.
+            nearMissMargin += std::clamp((ss - 1)->statScore / 512, -15, 15);
+
+            // Clamp final margin to prevent negative margins or runaway reductions
+            nearMissMargin = std::clamp(nearMissMargin, 20, 120);
+
+            if (nullValue < beta && nullValue >= beta - nearMissMargin && depth >= 2)
+                depth--;
+        }
     }
 
     improving |= ss->staticEval >= beta;
