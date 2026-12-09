@@ -1425,7 +1425,7 @@ moves_loop:  // When in check, search starts here
             if (value <= alpha && newDepth - d >= 2 && value > alpha - 13)
             {
                 const int   red = newDepth - d;
-                const Depth rd  = newDepth - (red / 2); // Integar division is on purpose here
+                const Depth rd  = newDepth - (red + 1 / 2); // Integar division is on purpose here
                 value           = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, rd, true);
                 if (value > alpha)
                     d = rd;
