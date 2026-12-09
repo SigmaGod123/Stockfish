@@ -92,8 +92,6 @@ const std::array<int, MAX_MOVES> reductions = [] {
 // (*Scaler) All tuned parameters at time controls shorter than
 // optimized for require verifications at longer time controls.
 
-int lmrReMargin = 160;
-
 int correction_value(const Worker& w, const Position& pos, const Stack* const ss) {
     const auto  m      = (ss - 1)->currentMove;
     const auto& shared = w.sharedHistory;
@@ -1424,10 +1422,10 @@ moves_loop:  // When in check, search starts here
 
             // Re-search at intermediate depth when the reduced search fails low but is
             // close to alpha, then verify any fail-high at full depth like the normal path.
-            if (value <= alpha && newDepth - d >= 2 && value > alpha - static_cast<double>(lmrReMargin) / 8)
+            if (value <= alpha && newDepth - d >= 2 && value > alpha - 13)
             {
                 const int   red = newDepth - d;
-                const Depth rd  = newDepth - 1 - (red > 2) - (red > 4);
+                const Depth rd  = newDepth - (red / 2); // Integar division is on purpose here
                 value           = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, rd, true);
                 if (value > alpha)
                     d = rd;
