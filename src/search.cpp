@@ -92,6 +92,13 @@ const std::array<int, MAX_MOVES> reductions = [] {
 // (*Scaler) All tuned parameters at time controls shorter than
 // optimized for require verifications at longer time controls.
 
+int nearNullBase = 24;
+int nearNullEval = 64;
+int nearNullTT   = 24;
+int nearNullStat = 16;
+TUNE(SetRange(0, 100), nearNullBase, SetRange(0, 256), nearNullEval, SetRange(-32, 96), nearNullTT,
+     SetRange(-64, 64), nearNullStat);
+
 int correction_value(const Worker& w, const Position& pos, const Stack* const ss) {
     const auto  m      = (ss - 1)->currentMove;
     const auto& shared = w.sharedHistory;
@@ -1107,28 +1114,14 @@ Value Search::Worker::search(
         }
         // If the null move search only just failed low, a real move is likely
         // to hold beta, so search the rest of the node one ply shallower.
-        else
+        else if (nullValue < beta && depth >= 2)
         {
-            // Base margin is 57 (tuned in Stockfish master), but reduced to balance other increments.
-            int nearMissMargin = 52;
+            const int nearMissMargin =
+              nearNullBase + std::clamp(int(ss->staticEval - beta), 0, 600) * nearNullEval / 1024
+              + nearNullTT * bool(ttData.move)
+              - std::clamp((ss - 1)->statScore, -16384, 16384) * nearNullStat / 16384;
 
-            // 1. Static eval adjustment: higher eval relative to beta means a real move
-            //    is even more likely to push the score over beta.
-            nearMissMargin += (ss->staticEval - beta) / 8;
-
-            // 2. TT move proxy: presence of a TT move indicates strong move ordering
-            //    at the top of this node's move list.
-            if (ttData.move)
-                nearMissMargin += 15;
-
-            // 3. History / statScore proxy: use the parent node's statScore (or clamp it)
-            //    to gauge tactical/quiet momentum entering this node.
-            nearMissMargin += std::clamp((ss - 1)->statScore / 512, -15, 15);
-
-            // Clamp final margin to prevent negative margins or runaway reductions
-            nearMissMargin = std::clamp(nearMissMargin, 20, 120);
-
-            if (nullValue < beta && nullValue >= beta - nearMissMargin && depth >= 2)
+            if (nullValue >= beta - nearMissMargin)
                 depth--;
         }
     }
