@@ -52,6 +52,15 @@
 
 namespace Stockfish {
 
+int rfp_tt_base = 64;
+TUNE(SetRange(-64, 256), rfp_tt_base);
+
+int rfp_tt_depth_mult = 12;
+TUNE(SetRange(-16, 48), rfp_tt_depth_mult);
+
+int rfp_tt_hist_mult = 8;
+TUNE(SetRange(-32, 32), rfp_tt_hist_mult);
+
 inline int lmr_divisor(int depth) {
     int d = std::min(depth, 16);
     return 2989 + 6 * (d - 9) * (d - 8);
@@ -1047,8 +1056,7 @@ Value Search::Worker::search(
 
     // Step 9. Futility pruning: child node
     // The depth condition is important for mate finding. It should NOT be tuned.
-    if (!ss->ttPv && depth < (seekMate ? 6 : 19) && eval >= beta && (!ttData.move || ttCapture)
-        && !is_loss(beta) && !is_win(eval))
+    if (!ss->ttPv && depth < (seekMate ? 6 : 19) && eval >= beta && !is_loss(beta) && !is_win(eval))
     {
         Value futilityMult = std::min(45 + depth * 4, 87);
         futilityMult -= 20 * !ss->ttHit;
@@ -1057,7 +1065,18 @@ Value Search::Worker::search(
                              - (2790 * improving + 316 * opponentWorsening) * futilityMult / 1024
                              + std::abs(correctionValue) / 187260;
 
-        if (eval - futilityMargin >= beta)
+        Value ttMoveMargin = Value(0);
+
+        if (ttData.move && !ttCapture)
+        {
+            int h         = mainHistory[us][ttData.move.raw()];
+            int clampedH  = std::clamp(h, -4096, 4096);
+            int rawMargin = rfp_tt_base + rfp_tt_depth_mult * depth
+                          - clampedH * rfp_tt_hist_mult / 1024;
+            ttMoveMargin = Value(std::clamp(rawMargin, -128, 512));
+        }
+
+        if (eval - futilityMargin - ttMoveMargin >= beta)
             return (702 * beta + 322 * eval) / 1024;
     }
 
