@@ -109,25 +109,14 @@ int correction_value(const Worker& w, const Position& pos, const Stack* const ss
     return 14120 * pcv + 9650 * micv + 12401 * (wnpcv + bnpcv) + cntcv;
 }
 
-// Eval at which the piece count stops mattering, the slopes (per missing piece)
-// below and above it, and how far above it the eval is counted.
-int corrPivot     = 200;
-int corrSlopeLow  = 128;
-int corrSlopeHigh = 40;
-int corrCap       = 400;
-TUNE(SetRange(0, 500), corrPivot);
-TUNE(SetRange(0, 384), corrSlopeLow);
-TUNE(SetRange(0, 160), corrSlopeHigh);
-TUNE(SetRange(100, 900), corrCap);
-
 // Add correctionHistory value to raw staticEval and guarantee evaluation
 // does not hit the tablebase range. The fewer pieces are left, the more the
 // weight of the correction depends on the eval: balanced endgames get less
 // of it, clearly decided ones more.
 Value to_corrected_static_eval(const Value v, const int cv, const Position& pos) {
     const int missing  = 32 - pos.count<ALL_PIECES>();
-    const int dist     = std::abs(v) - corrPivot;
-    const int evalTerm = dist < 0 ? dist * corrSlopeLow : std::min(dist, corrCap) * corrSlopeHigh;
+    const int dist     = std::abs(v) - 197;
+    const int evalTerm = dist < 0 ? dist * 132 : std::min(dist, 411) * 44;
     const int scale    = 1024 + missing * evalTerm / 1024;
 
     return std::clamp(v + int(i64(cv) * scale / 134217728), VALUE_TB_LOSS_IN_MAX_PLY + 1,
