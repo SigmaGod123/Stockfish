@@ -802,8 +802,8 @@ Value Search::Worker::search(
     Depth extension, newDepth;
     Value bestValue, value, eval, maxValue, probCutBeta;
     bool  givesCheck, improving, priorCapture, opponentWorsening;
-    bool  capture, ttCapture, nmpFailLow;
-    int   priorReduction;
+    bool  capture, ttCapture;
+    int   priorReduction, nmpFailGap;
     Piece movedPiece;
 
     SearchedList capturesSearched;
@@ -814,7 +814,7 @@ Value Search::Worker::search(
     priorCapture  = pos.captured_piece();
     Color us      = pos.side_to_move();
     ss->moveCount = 0;
-    nmpFailLow    = false;
+    nmpFailGap    = 0;
     bestValue     = -VALUE_INFINITE;
     maxValue      = VALUE_INFINITE;
 
@@ -1107,13 +1107,13 @@ Value Search::Worker::search(
                 return nullValue;
             }
         }
-        // If the null move search failed low, the node is softer than a typical
-        // cut node; remember that for later LMR, and if it only just missed beta
-        // also search the rest of the node one ply shallower.
+        // If the null move search failed low, remember how far below beta for
+        // later LMR. Near misses still search the rest of the node one ply
+        // shallower, since a real move is likely to hold beta.
         else if (nullValue < beta)
         {
-            nmpFailLow = true;
-            if (nullValue >= beta - 57 && depth >= 2)
+            nmpFailGap = beta - nullValue;
+            if (nmpFailGap <= 57 && depth >= 2)
                 depth--;
         }
     }
@@ -1397,10 +1397,10 @@ moves_loop:  // When in check, search starts here
             r -= moveCount * 70;
             r -= std::abs(correctionValue) / 25622;
 
-            // Null move already failed low here: remaining moves are less likely
-            // to hold beta, so reduce them more.
-            if (nmpFailLow)
-                r += 1280;
+            // Extra LMR after NMP fail-low, strongest near beta and fading as the
+            // fail gets deeper (a clear fail argues against the cut-node prior).
+            if (nmpFailGap)
+                r += std::max(0, 1600 - 5 * nmpFailGap);
 
             // Increase reduction for cut nodes
             if (cutNode)
