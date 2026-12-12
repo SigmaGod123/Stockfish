@@ -1262,16 +1262,20 @@ moves_loop:  // When in check, search starts here
             }
             else if (!ss->followPV || !PvNode)
             {
-                int history = (961 * (*contHist[0])[movedPiece][move.to_sq()]
-                               + 923 * (*contHist[1])[movedPiece][move.to_sq()]
+                const int cont0 = (*contHist[0])[movedPiece][move.to_sq()];
+                const int mainH = mainHistory[us][move.raw()];
+                int history = (961 * cont0 + 923 * (*contHist[1])[movedPiece][move.to_sq()]
                                + 1012 * sharedHistory.pawn_entry(pos)[movedPiece][move.to_sq()])
                             / 1024;
 
-                // Continuation history based pruning
-                if (history < -4346 * depth)
+                // Continuation history based pruning. Skip it when the previous-move
+                // continuation and butterfly histories disagree in sign: the move is
+                // then ambiguous rather than clearly bad.
+                const bool histConflict = cont0 && mainH && ((cont0 > 0) != (mainH > 0));
+                if (!histConflict && history < -4346 * depth)
                     continue;
 
-                history += 69 * mainHistory[us][move.raw()] / 32;
+                history += 69 * mainH / 32;
 
                 // (*Scaler): Generally, lower divisors scale well
                 lmrDepth += history / lmr_divisor(depth);
