@@ -802,7 +802,7 @@ Value Search::Worker::search(
     Depth extension, newDepth;
     Value bestValue, value, eval, maxValue, probCutBeta;
     bool  givesCheck, improving, priorCapture, opponentWorsening;
-    bool  capture, ttCapture;
+    bool  capture, ttCapture, nmpFailLow;
     int   priorReduction;
     Piece movedPiece;
 
@@ -814,6 +814,7 @@ Value Search::Worker::search(
     priorCapture  = pos.captured_piece();
     Color us      = pos.side_to_move();
     ss->moveCount = 0;
+    nmpFailLow    = false;
     bestValue     = -VALUE_INFINITE;
     maxValue      = VALUE_INFINITE;
 
@@ -1106,10 +1107,15 @@ Value Search::Worker::search(
                 return nullValue;
             }
         }
-        // If the null move search only just failed low, a real move is likely
-        // to hold beta, so search the rest of the node one ply shallower.
-        else if (nullValue < beta && nullValue >= beta - 57 && depth >= 2)
-            depth--;
+        // If the null move search failed low, the node is softer than a typical
+        // cut node; remember that for later LMR, and if it only just missed beta
+        // also search the rest of the node one ply shallower.
+        else if (nullValue < beta)
+        {
+            nmpFailLow = true;
+            if (nullValue >= beta - 57 && depth >= 2)
+                depth--;
+        }
     }
 
     improving |= ss->staticEval >= beta;
@@ -1390,6 +1396,11 @@ moves_loop:  // When in check, search starts here
 
             r -= moveCount * 70;
             r -= std::abs(correctionValue) / 25622;
+
+            // Null move already failed low here: remaining moves are less likely
+            // to hold beta, so reduce them more.
+            if (nmpFailLow)
+                r += 1280;
 
             // Increase reduction for cut nodes
             if (cutNode)
