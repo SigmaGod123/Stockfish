@@ -1108,7 +1108,7 @@ Value Search::Worker::search(
             }
         }
         // If the null move search failed low, remember how far below beta for
-        // later LMR. Near misses still search the rest of the node one ply
+        // later LMR. Near misses also search the rest of the node one ply
         // shallower, since a real move is likely to hold beta.
         else if (nullValue < beta)
         {
@@ -1397,10 +1397,10 @@ moves_loop:  // When in check, search starts here
             r -= moveCount * 70;
             r -= std::abs(correctionValue) / 25622;
 
-            // Extra LMR after NMP fail-low, strongest near beta and fading as the
-            // fail gets deeper (a clear fail argues against the cut-node prior).
+            // Extra LMR after NMP fail-low: a fixed baseline plus more as nullValue
+            // falls further below beta (capped so huge gaps do not explode r).
             if (nmpFailGap)
-                r += std::max(0, 1600 - 5 * nmpFailGap);
+                r += 640 + std::min(nmpFailGap, 256) * 4;
 
             // Increase reduction for cut nodes
             if (cutNode)
