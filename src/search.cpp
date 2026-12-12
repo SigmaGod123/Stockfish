@@ -92,13 +92,6 @@ const std::array<int, MAX_MOVES> reductions = [] {
 // (*Scaler) All tuned parameters at time controls shorter than
 // optimized for require verifications at longer time controls.
 
-int nearNullBase = 24;
-int nearNullEval = 64;
-int nearNullTT   = 24;
-int nearNullStat = 16;
-TUNE(SetRange(0, 100), nearNullBase, SetRange(0, 256), nearNullEval, SetRange(-32, 96), nearNullTT,
-     SetRange(-64, 64), nearNullStat);
-
 int correction_value(const Worker& w, const Position& pos, const Stack* const ss) {
     const auto  m      = (ss - 1)->currentMove;
     const auto& shared = w.sharedHistory;
@@ -1117,9 +1110,9 @@ Value Search::Worker::search(
         else if (nullValue < beta && depth >= 2)
         {
             const int nearMissMargin =
-              nearNullBase + std::clamp(int(ss->staticEval - beta), 0, 600) * nearNullEval / 1024
-              + nearNullTT * bool(ttData.move)
-              - std::clamp((ss - 1)->statScore, -16384, 16384) * nearNullStat / 16384;
+              22.02 + std::clamp(int(ss->staticEval - beta), 0, 600) * 64.98 / 1024
+              + 26.59 * bool(ttData.move)
+              - std::clamp((ss - 1)->statScore, -16384, 16384) * 15.18 / 16384;
 
             if (nullValue >= beta - nearMissMargin)
                 depth--;
