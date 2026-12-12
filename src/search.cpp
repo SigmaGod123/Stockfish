@@ -112,8 +112,7 @@ int correction_value(const Worker& w, const Position& pos, const Stack* const ss
 // Add correctionHistory value to raw staticEval and guarantee evaluation
 // does not hit the tablebase range.
 Value to_corrected_static_eval(const Value v, const int cv) {
-    const int64_t hinge = (std::abs(v - 220) + std::abs(v + 181) - 401) / 2;
-    const int64_t delta = (cv * (901 + hinge * 105 / 1024)) / 134217728;
+    const int64_t delta = (cv * (abs(v) > boundary ? uppermult : lowermult)) / (134217728 * 1024);
 
     return std::clamp(int(v + delta), VALUE_TB_LOSS_IN_MAX_PLY + 1, VALUE_TB_WIN_IN_MAX_PLY - 1);
 }
