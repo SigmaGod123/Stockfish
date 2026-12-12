@@ -52,6 +52,15 @@
 
 namespace Stockfish {
 
+int boundary = 200;
+TUNE(SetRange(0, 1024), rfp_tt_base);
+
+int uppermult = 1024;
+TUNE(SetRange(750, 1500), rfp_tt_base);
+
+int rfp_tt_base = 901;
+TUNE(SetRange(500, 1250), rfp_tt_base);
+
 inline int lmr_divisor(int depth) {
     int d = std::min(depth, 16);
     return 2989 + 6 * (d - 9) * (d - 8);
