@@ -1400,7 +1400,7 @@ moves_loop:  // When in check, search starts here
             // Extra LMR after NMP fail-low: a fixed baseline plus more as nullValue
             // falls further below beta (capped so huge gaps do not explode r).
             if (nmpFailGap)
-                r += 640 + std::min(nmpFailGap, 256) * 4;
+                r += 800 + std::min(nmpFailGap, 256) * 3;
 
             // Increase reduction for cut nodes
             if (cutNode)
