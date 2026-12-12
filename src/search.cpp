@@ -121,7 +121,10 @@ int correction_value(const Worker& w, const Position& pos, const Stack* const ss
 // Add correctionHistory value to raw staticEval and guarantee evaluation
 // does not hit the tablebase range.
 Value to_corrected_static_eval(const Value v, const int cv) {
-    const int64_t delta = ((cv * (abs(v) > boundary ? uppermult : lowermult)) / 1024) / 134217728;
+    // Mults are in 1/1024 units (1024 = master's full correction). Apply the
+    // chosen mult first so 134217728 (= 131072 * 1024) cancels that scale.
+    const int64_t delta =
+      (i64(cv) * (std::abs(v) > boundary ? uppermult : lowermult)) / 134217728;
 
     return std::clamp(int(v + delta), VALUE_TB_LOSS_IN_MAX_PLY + 1, VALUE_TB_WIN_IN_MAX_PLY - 1);
 }
