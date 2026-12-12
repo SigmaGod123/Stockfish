@@ -1042,8 +1042,10 @@ Value Search::Worker::search(
 
 
     // Step 8. Razoring
-    // If eval is really low, skip search entirely and return the qsearch value
-    if (allNode && eval < alpha - 339 * depth && !seekMate)
+    // If eval is really low, skip search entirely and return the qsearch value.
+    // Cut nodes use a wider margin: a false razor there is more expensive, but
+    // deep fail-lows are still common enough to be worth verifying with qsearch.
+    if (!PvNode && eval < alpha - (allNode ? 339 : 420) * depth && !seekMate)
         return qsearch<NonPV>(pos, ss, alpha, beta);
 
     // Step 9. Futility pruning: child node
