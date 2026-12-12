@@ -53,13 +53,13 @@
 namespace Stockfish {
 
 int boundary = 200;
-TUNE(SetRange(0, 1024), rfp_tt_base);
+TUNE(SetRange(0, 1024), boundary);
 
 int uppermult = 1024;
-TUNE(SetRange(750, 1500), rfp_tt_base);
+TUNE(SetRange(750, 1500), uppermult);
 
-int rfp_tt_base = 901;
-TUNE(SetRange(500, 1250), rfp_tt_base);
+int lowermult = 901;
+TUNE(SetRange(500, 1250), lowermult);
 
 inline int lmr_divisor(int depth) {
     int d = std::min(depth, 16);
@@ -121,7 +121,7 @@ int correction_value(const Worker& w, const Position& pos, const Stack* const ss
 // Add correctionHistory value to raw staticEval and guarantee evaluation
 // does not hit the tablebase range.
 Value to_corrected_static_eval(const Value v, const int cv) {
-    const int64_t delta = (cv * (abs(v) > boundary ? uppermult : lowermult)) / (134217728 * 1024);
+    const int64_t delta = ((cv * (abs(v) > boundary ? uppermult : lowermult)) / 1024) / 134217728;
 
     return std::clamp(int(v + delta), VALUE_TB_LOSS_IN_MAX_PLY + 1, VALUE_TB_WIN_IN_MAX_PLY - 1);
 }
