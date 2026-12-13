@@ -52,15 +52,6 @@
 
 namespace Stockfish {
 
-int rfp_tt_base = 64;
-TUNE(SetRange(-64, 256), rfp_tt_base);
-
-int rfp_tt_depth_mult = 12;
-TUNE(SetRange(-16, 48), rfp_tt_depth_mult);
-
-int rfp_tt_hist_mult = 8;
-TUNE(SetRange(-32, 32), rfp_tt_hist_mult);
-
 inline int lmr_divisor(int depth) {
     int d = std::min(depth, 16);
     return 2989 + 6 * (d - 9) * (d - 8);
@@ -1071,8 +1062,8 @@ Value Search::Worker::search(
         {
             int h         = mainHistory[us][ttData.move.raw()];
             int clampedH  = std::clamp(h, -4096, 4096);
-            int rawMargin = rfp_tt_base + rfp_tt_depth_mult * depth
-                          - clampedH * rfp_tt_hist_mult / 1024;
+            int rawMargin = 66.69 + 12.43 * depth
+                          - clampedH * 6.02 / 1024;
             ttMoveMargin = Value(std::clamp(rawMargin, -128, 512));
         }
 
