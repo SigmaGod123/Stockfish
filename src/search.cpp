@@ -1451,6 +1451,14 @@ moves_loop:  // When in check, search starts here
             value         = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, d, true);
             ss->reduction = 0;
 
+            // Intermediate re-search when a heavily reduced LMR search only just
+            // fails high. Often filters false fail-highs and skips full depth.
+            if (value < alpha + 10 && value > alpha && newDepth - d > 4)
+            {
+                const Depth rd = newDepth - 2;
+                value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, rd, true);
+            }
+
             // Do a full-depth search when reduced LMR search fails high
             // (*Scaler) Shallower searches here don't scale well
             if (value > alpha)
