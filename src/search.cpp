@@ -1456,7 +1456,9 @@ moves_loop:  // When in check, search starts here
             if (value < alpha + 10 && value > alpha && newDepth - d > 5)
             {
                 const Depth rd = newDepth - 2;
+                ss->reduction  = 2;
                 value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, rd, true);
+                ss->reduction  = 0;
                 d = rd;
             }
 
