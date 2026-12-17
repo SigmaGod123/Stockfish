@@ -52,15 +52,6 @@
 
 namespace Stockfish {
 
-int boundary = 200;
-TUNE(SetRange(0, 1024), boundary);
-
-int uppermult = 1024;
-TUNE(SetRange(750, 1500), uppermult);
-
-int lowermult = 901;
-TUNE(SetRange(500, 1250), lowermult);
-
 inline int lmr_divisor(int depth) {
     int d = std::min(depth, 16);
     return 2989 + 6 * (d - 9) * (d - 8);
@@ -124,7 +115,7 @@ Value to_corrected_static_eval(const Value v, const int cv) {
     // Mults are in 1/1024 units (1024 = master's full correction). Apply the
     // chosen mult first so 134217728 (= 131072 * 1024) cancels that scale.
     const int64_t delta =
-      (i64(cv) * (std::abs(v) > boundary ? uppermult : lowermult)) / 134217728;
+      (i64(cv) * (std::abs(v) > 236 ? 1028 : 877)) / 134217728;
 
     return std::clamp(int(v + delta), VALUE_TB_LOSS_IN_MAX_PLY + 1, VALUE_TB_WIN_IN_MAX_PLY - 1);
 }
