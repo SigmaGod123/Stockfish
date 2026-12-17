@@ -1453,7 +1453,7 @@ moves_loop:  // When in check, search starts here
 
             // Intermediate re-search when a heavily reduced LMR search only just
             // fails high. Often filters false fail-highs and skips full depth.
-            if (value < alpha + 10 && value > alpha && newDepth - d > 5)
+            if (value < alpha + 10 && value > alpha && newDepth - d > 5 && r > 5120)
             {
                 const Depth rd = newDepth - 2;
                 ss->reduction  = 2;
