@@ -1452,14 +1452,27 @@ moves_loop:  // When in check, search starts here
             ss->reduction = 0;
 
             // Intermediate re-search when a heavily reduced LMR search only just
-            // fails high. Often filters false fail-highs and skips full depth.
-            if (value < alpha + 10 && value > alpha && newDepth - d > 5 && r > 5120)
+            // fails high relative to max(alpha, bestValue). Dynamic margin grows
+            // in busy middlegames / big reductions / non-improving nodes, and
+            // shrinks with depth. depth gate avoids noisy shallow triggers.
+            if (depth >= 7 && newDepth - d > 4 && r > 6144)
             {
-                const Depth rd = newDepth - 2;
-                ss->reduction  = newDepth - rd;
-                value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, rd, true);
-                ss->reduction  = 0;
-                d = rd;
+                constexpr int NpmScale = 16604;  // starting non-pawn material
+                const int     redPlies = newDepth - d;
+                const int     margin =
+                  std::clamp(8 + int(pos.non_pawn_material()) * 12 / NpmScale + 2 * redPlies
+                               + 6 * !improving - depth * 4 / 16,
+                             2, 40);
+                const Value ref = std::max(alpha, bestValue);
+
+                if (value > ref && value < ref + margin)
+                {
+                    const Depth rd = newDepth - 2;
+                    ss->reduction  = newDepth - rd;
+                    value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, rd, true);
+                    ss->reduction  = 0;
+                    d              = rd;
+                }
             }
 
             // Do a full-depth search when reduced LMR search fails high
