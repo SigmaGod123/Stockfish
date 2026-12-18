@@ -52,6 +52,13 @@
 
 namespace Stockfish {
 
+int nearNullBase = 57;
+int nearNullEval = 0;
+int nearNullTT   = 0;
+int nearNullStat = 0;
+TUNE(SetRange(0, 100), nearNullBase, SetRange(0, 256), nearNullEval, SetRange(-32, 96), nearNullTT,
+     SetRange(-64, 64), nearNullStat);
+
 inline int lmr_divisor(int depth) {
     int d = std::min(depth, 16);
     return 2989 + 6 * (d - 9) * (d - 8);
@@ -1117,9 +1124,9 @@ Value Search::Worker::search(
         else if (nullValue < beta && depth >= 2)
         {
             const int nearMissMargin =
-              22.02 + std::clamp(int(ss->staticEval - beta), 0, 600) * 64.98 / 1024
-              + 26.59 * bool(ttData.move)
-              - std::clamp((ss - 1)->statScore, -16384, 16384) * 15.18 / 16384;
+              nearNullBase + std::clamp(int(ss->staticEval - beta), 0, 600) * nearNullEval / 1024
+              + nearNullTT * bool(ttData.move)
+              - std::clamp((ss - 1)->statScore, -16384, 16384) * nearNullStat / 16384;
 
             if (nullValue >= beta - nearMissMargin)
                 depth--;
