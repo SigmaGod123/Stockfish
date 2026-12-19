@@ -1455,13 +1455,14 @@ moves_loop:  // When in check, search starts here
             // fails high relative to max(alpha, bestValue). Dynamic margin grows
             // in busy middlegames / big reductions / non-improving nodes, and
             // shrinks with depth. depth gate avoids noisy shallow triggers.
-            if (depth >= 7 && newDepth - d > 4 && r > 6144)
+            // Tighter gates + cut=2: fewer deep-tree triggers, cheaper intermediate.
+            if (depth >= 8 && newDepth - d > 5 && r > 7168)
             {
                 constexpr int NpmScale = 16604;  // starting non-pawn material
                 const int     redPlies = newDepth - d;
                 const int     margin =
-                  std::clamp(8 + int(pos.non_pawn_material()) * 12 / NpmScale + 2 * redPlies
-                               + 6 * !improving - depth * 4 / 16,
+                  std::clamp(6 + int(pos.non_pawn_material()) * 6 / NpmScale + redPlies
+                               + 4 * !improving - depth * 6 / 16,
                              2, 40);
                 const Value ref = std::max(alpha, bestValue);
 

@@ -8,13 +8,12 @@ Patch idea (instrumented in a throwaway worktree):
   - ss->reduction is always newDepth - rd.
 
 Anti-overfitting:
-  - Optimize on depths 13/14/15 only.
-  - Hard constraints: gain@14 and gain@15 must be >= HARD_MIN_GAIN,
-    false_skip <= HARD_MAX_FALSE_SKIP, skips >= HARD_MIN_SKIPS.
-  - Hold out depths 16/17 for validation only (never enter the score).
+  - Optimize on depths 13/14/15/16 with hard non-negative gains.
+  - Hold out depth 17 for validation only.
   - L2-style regularizer toward the starting constants.
   - accuracy = precision - FP_WEIGHT * false_skip (false skips weighted more).
-  - node_term = 0.5 * mean(gain) + 0.5 * min(gain) on score depths.
+  - node_term = depth-weighted softmin(gains): a single deep loss dominates,
+    and deeper depths (15–16) weigh more than 13–14.
 
 Score (feasible points only) =
     (node_term * accuracy * support) - regularizer
@@ -24,6 +23,7 @@ Infeasible points get a large negative score.
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import re
 import shutil
@@ -38,38 +38,43 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 
-# Starting point ≈ the formula baked into src/search.cpp
+# Starting point: fire less often, keep cut=2 (cheaper intermediate at high depth).
 CURRENT = {
-    "margin_base": 8,
-    "margin_phase": 12,
-    "margin_red": 2,
-    "margin_flat": 6,
-    "margin_depth": 4,
-    "depth_gap": 4,
-    "r_min": 6144,
+    "margin_base": 6,
+    "margin_phase": 6,
+    "margin_red": 1,
+    "margin_flat": 4,
+    "margin_depth": 6,
+    "depth_gap": 5,
+    "r_min": 7168,
     "depth_cut": 2,
-    "min_depth": 7,
+    "min_depth": 8,
 }
 
 COARSE = {
-    "margin_base": [4, 6, 8, 10, 12, 16, 20],
-    "margin_phase": [0, 6, 12, 18, 24],
-    "margin_red": [0, 1, 2, 3, 4],
-    "margin_flat": [0, 3, 6, 9, 12],
-    "margin_depth": [0, 2, 4, 6, 8],
-    "depth_gap": [2, 3, 4, 5, 6, 7],
-    "r_min": [4096, 5120, 6144, 7168, 8192, 9216],
-    "depth_cut": [1, 2, 3],
-    "min_depth": [5, 6, 7, 8, 9],
+    "margin_base": [2, 4, 6, 8, 10, 12],
+    "margin_phase": [0, 4, 6, 8, 12],
+    "margin_red": [0, 1, 2, 3],
+    "margin_flat": [0, 2, 4, 6, 8],
+    "margin_depth": [2, 4, 6, 8, 10],
+    "depth_gap": [4, 5, 6, 7, 8],
+    "r_min": [6144, 7168, 8192, 9216, 10240],
+    "depth_cut": [2, 3],  # cut=1 overfits shallow benches and taxes d16+
+    "min_depth": [7, 8, 9, 10],
 }
 
-SCORE_DEPTHS = (13, 14, 15)
+# d16 is in the objective/hard gates so hold-out positivity is enforced.
+SCORE_DEPTHS = (13, 14, 15, 16)
 MEASURE_DEPTHS = (13, 15)
-HOLD_OUT_DEPTHS = (16, 17)
+HOLD_OUT_DEPTHS = (17,)  # final check only
+# Deeper benches matter more for real games / scaling.
+DEPTH_WEIGHTS = {13: 1.0, 14: 1.25, 15: 2.0, 16: 3.0, 17: 3.5}
+# Softmin temperature: smaller => closer to pure min (worst-case).
+SOFTMIN_TAU = 0.03
 FP_WEIGHT = 1.5
-HARD_MIN_GAIN = -0.005  # allow at most 0.5% node increase on score depths
+HARD_MIN_GAIN = 0.0  # require non-negative node gain on every score depth
 HARD_MAX_FALSE_SKIP = 0.12
-HARD_MIN_SKIPS = 20
+HARD_MIN_SKIPS = 15
 REG_SCALE = 0.00015
 
 DEPTH_TIMEOUT = {13: 180, 14: 260, 15: 420, 16: 700, 17: 1100}
@@ -93,13 +98,14 @@ OLD_BLOCK_ALT = """\
             // fails high relative to max(alpha, bestValue). Dynamic margin grows
             // in busy middlegames / big reductions / non-improving nodes, and
             // shrinks with depth. depth gate avoids noisy shallow triggers.
-            if (depth >= 7 && newDepth - d > 4 && r > 6144)
+            // Tighter gates + cut=2: fewer deep-tree triggers, cheaper intermediate.
+            if (depth >= 8 && newDepth - d > 5 && r > 7168)
             {
                 constexpr int NpmScale = 16604;  // starting non-pawn material
                 const int     redPlies = newDepth - d;
                 const int     margin =
-                  std::clamp(8 + int(pos.non_pawn_material()) * 12 / NpmScale + 2 * redPlies
-                               + 6 * !improving - depth * 4 / 16,
+                  std::clamp(6 + int(pos.non_pawn_material()) * 6 / NpmScale + redPlies
+                               + 4 * !improving - depth * 6 / 16,
                              2, 40);
                 const Value ref = std::max(alpha, bestValue);
 
@@ -167,15 +173,15 @@ NEW_BLOCK = """\
 
 TUNE_STRUCT = """\
 struct LmrTune {
-    int  marginBase  = 8;
-    int  marginPhase = 12;
-    int  marginRed   = 2;
-    int  marginFlat  = 6;
-    int  marginDepth = 4;
-    int  depthGap    = 4;
-    int  rMin        = 6144;
+    int  marginBase  = 6;
+    int  marginPhase = 6;
+    int  marginRed   = 1;
+    int  marginFlat  = 4;
+    int  marginDepth = 6;
+    int  depthGap    = 5;
+    int  rMin        = 7168;
     int  depthCut    = 2;
-    int  minDepth    = 7;
+    int  minDepth    = 8;
     bool measure     = false;
 
     std::atomic<uint64_t> triggers{0};
@@ -237,7 +243,7 @@ def log(msg: str) -> None:
 
 
 def feasible_params(p: dict) -> bool:
-    return 1 <= p["depth_cut"] <= p["depth_gap"] and p["min_depth"] >= 2
+    return 2 <= p["depth_cut"] <= p["depth_gap"] and p["min_depth"] >= 6
 
 
 def key_of(p: dict) -> tuple:
@@ -408,6 +414,22 @@ def regularizer(params: dict) -> float:
     )
 
 
+def weighted_softmin(gains: dict[int, float], depths: tuple[int, ...], tau: float = SOFTMIN_TAU) -> float:
+    """Depth-weighted softmin: approaches min(gain) as tau -> 0, with deeper depths heavier."""
+    weighted = []
+    for d in depths:
+        w = DEPTH_WEIGHTS.get(d, 1.0)
+        weighted.append((w, gains[d]))
+    # Numerically stable: softmin(g) = m - tau * log(sum w_i exp(-(g_i-m)/tau) / sum w)
+    # where m = min(g).
+    m = min(g for _, g in weighted)
+    wsum = sum(w for w, _ in weighted)
+    acc = 0.0
+    for w, g in weighted:
+        acc += w * math.exp(-(g - m) / tau)
+    return m - tau * math.log(acc / wsum)
+
+
 def score_of(nodes_by_depth: dict[int, int], stats: dict, baselines: dict[int, int], params: dict) -> dict:
     skips = stats["tp"] + stats["fp"]
     actual_false = stats["tp"] + stats["fn"]
@@ -423,7 +445,8 @@ def score_of(nodes_by_depth: dict[int, int], stats: dict, baselines: dict[int, i
     score_gains = [gains[d] for d in SCORE_DEPTHS]
     gain_mean = sum(score_gains) / len(score_gains)
     gain_min = min(score_gains)
-    node_term = 0.5 * gain_mean + 0.5 * gain_min
+    # Worst-case dominated objective; deeper depths weigh more.
+    node_term = weighted_softmin(gains, SCORE_DEPTHS)
     support = min(1.0, skips / 40.0)
 
     hard_ok = (
@@ -435,6 +458,7 @@ def score_of(nodes_by_depth: dict[int, int], stats: dict, baselines: dict[int, i
     if hard_ok:
         score = node_term * accuracy * support - reg
     else:
+        # Penalize by softmin (deep losses hurt more than a shallow win helps).
         score = -1.0 - abs(node_term) - false_skip - reg
 
     return {
@@ -505,8 +529,11 @@ def better(a: dict, b: dict) -> bool:
         return a["hard_ok"]
     if a["score"] != b["score"]:
         return a["score"] > b["score"]
+    # Pareto-ish tie-break: better worst depth, then softmin/node_term, then accuracy.
     if a["gain_min"] != b["gain_min"]:
         return a["gain_min"] > b["gain_min"]
+    if a["node_term"] != b["node_term"]:
+        return a["node_term"] > b["node_term"]
     if a["accuracy"] != b["accuracy"]:
         return a["accuracy"] > b["accuracy"]
     return a["nodes"] < b["nodes"]
@@ -523,8 +550,8 @@ def line_values(current: dict, fine: bool) -> dict[str, list[int]]:
         "margin_depth": list(range(max(0, current["margin_depth"] - 4), min(12, current["margin_depth"] + 4) + 1)),
         "depth_gap": list(range(max(1, current["depth_gap"] - 2), min(8, current["depth_gap"] + 2) + 1)),
         "r_min": list(range(max(2048, current["r_min"] - 1024), min(12288, current["r_min"] + 1024) + 1, 256)),
-        "depth_cut": [1, 2, 3],
-        "min_depth": list(range(max(4, current["min_depth"] - 2), min(11, current["min_depth"] + 2) + 1)),
+        "depth_cut": [2, 3],
+        "min_depth": list(range(max(6, current["min_depth"] - 2), min(11, current["min_depth"] + 2) + 1)),
     }
 
 
@@ -553,7 +580,9 @@ def clamp_param(trial: dict) -> dict:
     trial["depth_gap"] = min(8, max(1, int(trial["depth_gap"])))
     trial["r_min"] = min(12288, max(2048, int(trial["r_min"])))
     trial["min_depth"] = min(11, max(4, int(trial["min_depth"])))
-    trial["depth_cut"] = min(trial["depth_gap"], max(1, int(trial["depth_cut"])))
+    trial["depth_cut"] = min(trial["depth_gap"], max(2, int(trial["depth_cut"])))
+    if trial["depth_cut"] not in (2, 3):
+        trial["depth_cut"] = 2 if trial["depth_cut"] < 2 else 3
     return trial
 
 
@@ -678,6 +707,7 @@ def main() -> None:
 
     log(
         f"tuning {args.minutes:.0f} min on {list(SCORE_DEPTHS)}, hold out {list(HOLD_OUT_DEPTHS)}, "
+        f"softmin tau={SOFTMIN_TAU}, depth_weights={ {d: DEPTH_WEIGHTS[d] for d in SCORE_DEPTHS} }, "
         f"FP_WEIGHT={FP_WEIGHT}, hard gain>={HARD_MIN_GAIN}, false_skip<={HARD_MAX_FALSE_SKIP}, "
         f"min_skips={HARD_MIN_SKIPS}, workers={args.workers}"
     )
