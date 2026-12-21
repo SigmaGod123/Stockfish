@@ -52,9 +52,23 @@
 
 namespace Stockfish {
 
-inline int lmr_divisor(int depth) {
-    int d = std::min(depth, 16);
-    return 2989 + 6 * (d - 9) * (d - 8);
+inline int lmr_history(int history, int depth) {
+    // The weighted sum of four i16 histories has magnitude below 2^18.
+    // Rounding the reciprocal up adds less than 2^-14 to the quotient
+    // magnitude, less than one remainder unit for any divisor below 2^14.
+    constexpr i64         Scale       = i64(1) << 32;
+    static constexpr auto Multipliers = [] {
+        std::array<int, 17> table{};
+        for (int d = 0; d <= 16; ++d)
+        {
+            const int divisor = 2989 + 6 * (d - 9) * (d - 8);
+            assert(divisor > 1 && divisor < (1 << 14));
+            table[d] = int((Scale + divisor - 1) / divisor);
+        }
+        return table;
+    }();
+    assert(depth > 0 && std::abs(history) < (1 << 18));
+    return int(i64(history) * Multipliers[std::min(depth, 16)] / Scale);
 }
 
 namespace TB = Tablebases;
@@ -237,6 +251,48 @@ void recover_aborted_multipv(RootMoves& moves, usize pvIdx, usize multiPV) {
     for (usize i = pvIdx + 1; i < multiPV; ++i)
         if (moves[i].is_exact_loss())
             moves[i].inexactLower = true;
+}
+
+// With rootInTB, root moves are searched in same-tbRank-groups for draws,
+// and in a single win-group, or in a single loss-group.
+bool same_tb_group(const RootMove& a, const RootMove& b) {
+    return a.tbRank == b.tbRank || (is_decisive(a.tbScore) && a.tbScore == b.tbScore);
+}
+
+// Within a W/L group, root moves are sorted by score. If the bestmove does not have an
+// exact mate score, we need to promote the best tbRank move to bestmove.
+void promote_best_tb_move(RootMoves& rootMoves, const usize pvIdx, const bool stop) {
+    if (!rootMoves[0].is_inexact()
+        && (is_mate(rootMoves[0].score) || (is_mated(rootMoves[0].score) && (pvIdx || !stop))))
+        return;
+
+    usize last = 1;
+    while (last < rootMoves.size() && same_tb_group(rootMoves[last], rootMoves[0]))
+        ++last;
+
+    // Proven mated-ins should never be promoted based on their tbRank.
+    if (rootMoves[0].tbScore < 0)
+        for (usize i = 1; i <= pvIdx && i < last; ++i)
+            if (is_mated(rootMoves[i].score) && (rootMoves[i].is_exact_loss()))
+            {
+                last = i;
+                break;
+            }
+
+    auto best =
+      std::max_element(rootMoves.begin(), rootMoves.begin() + last,
+                       [](const RootMove& a, const RootMove& b) { return a.tbRank < b.tbRank; });
+    if (best->tbRank == rootMoves[0].tbRank)
+        return;
+
+    std::rotate(rootMoves.begin(), best, best + 1);
+
+    // The promoted move may be unsearched or partially searched.
+    if (rootMoves[0].score == -VALUE_INFINITE || is_mated(rootMoves[0].score))
+    {
+        rootMoves[0].score = rootMoves[0].uciScore = rootMoves[0].tbScore;
+        rootMoves[0].unset_inexact();
+    }
 }
 
 }  // namespace
@@ -440,11 +496,14 @@ bool Search::Worker::iterative_deepening() {
         // MultiPV loop: we perform a full root search for each PV line
         for (pvIdx = 0; pvIdx < multiPV; ++pvIdx)
         {
-            if (pvIdx == pvLast)
+            // Define the group of rootMoves being searched together
+            if (!tbConfig.rootInTB)
+                pvLast = rootMoves.size();
+            else if (pvIdx == pvLast)
             {
                 pvFirst = pvLast;
                 for (pvLast++; pvLast < rootMoves.size(); pvLast++)
-                    if (rootMoves[pvLast].tbRank != rootMoves[pvFirst].tbRank)
+                    if (!same_tb_group(rootMoves[pvLast], rootMoves[pvFirst]))
                         break;
             }
 
@@ -463,33 +522,14 @@ bool Search::Worker::iterative_deepening() {
             if (threads.stop && pvIdx)
                 recover_aborted_multipv(rootMoves, pvIdx, multiPV);
 
-            if (multiPV > 1)
-            {
-                // With rootInTB, tbRank may order rootMoves by DTZ: after a rep for wins,
-                // and for losses with drawing chances. For MultiPV analysis this can lead to
-                // a non-monotonic order of mate scores. So once search has proven a mate or
-                // mated-in score, we order such lines by mate score.
-                if (tbConfig.rootInTB)
-                {
-                    RootMove& searched = rootMoves[pvIdx];
-                    if (!threads.stop && !searched.is_inexact())
-                    {
-                        assert(!((searched.tbRank >= 0 && is_mated(searched.score))
-                                 || (searched.tbRank <= 0 && is_mate(searched.score))));
-                        if (searched.tbRank > 0 && is_mate(searched.score))
-                            searched.tbRank = std::max(searched.tbRank, rootMoves[0].tbRank);
-                        else if (searched.tbRank < 0 && is_mated(searched.score))
-                            for (usize i = 0; i < multiPV; ++i)
-                                searched.tbRank = std::min(searched.tbRank, rootMoves[i].tbRank);
-                    }
-                    std::stable_sort(rootMoves.begin(), rootMoves.begin() + pvIdx + 1,
-                                     [](const RootMove& a, const RootMove& b) {
-                                         return a.tbRank != b.tbRank ? a.tbRank > b.tbRank : a < b;
-                                     });
-                }
-                else
-                    std::stable_sort(rootMoves.begin() + pvFirst, rootMoves.begin() + pvIdx + 1);
-            }
+            // Sort the PV lines searched so far in this group
+            std::stable_sort(rootMoves.begin() + pvFirst, rootMoves.begin() + pvIdx + 1);
+
+            // With rootInTB, ensure that the best move has the best tbRank unless it has
+            // an exact mate score.
+            if (tbConfig.rootInTB && is_decisive(rootMoves[0].tbScore)
+                && (pvIdx + 1 == multiPV || threads.stop))
+                promote_best_tb_move(rootMoves, pvIdx, threads.stop);
 
             // Having sorted the PV lines searched so far, we update the GUI
             if (mainThread && !threads.stop && (pvIdx + 1 == multiPV || nodes > NODES_LIMIT_OUTPUT))
@@ -878,6 +918,7 @@ Value Search::Worker::search(
     ss->statScore       = 0;
     (ss + 2)->cutoffCnt = 0;
     (ss + 1)->priorNMPFailHigh = 0;
+    ss->evalRecord             = VALUE_NONE;
 
     bestValue = -VALUE_INFINITE;
     maxValue  = VALUE_INFINITE;
@@ -937,6 +978,21 @@ Value Search::Worker::search(
         depth++;
     if (priorReduction >= 2 && depth >= 2 && staticEvalDiff > 166)
         depth--;
+
+    // A reduced move whose static eval gain beats that of every reduced
+    // sibling before it gets one ply back.
+    if (priorReduction >= 1 && !ss->inCheck && !(ss - 1)->inCheck && !(ss - 1)->excludedMove)
+    {
+        const Value gain = -staticEvalDiff;
+
+        if (!is_valid((ss - 1)->evalRecord))
+            (ss - 1)->evalRecord = gain;
+        else if (gain > (ss - 1)->evalRecord)
+        {
+            (ss - 1)->evalRecord = gain;
+            depth++;
+        }
+    }
 
     // Step 6. At non-PV nodes we check for an early TT cutoff. Note that we
     //         always check the validity of the TT value because of access races.
@@ -1113,16 +1169,13 @@ Value Search::Worker::search(
         }
         // If the null move search only just failed low, a real move is likely
         // to hold beta, so search the rest of the node one ply shallower.
-        else if (nullValue < beta && depth >= 2)
-        {
-            const int nearMissMargin =
-              54.57 + std::clamp(int(ss->staticEval - beta), 0, 600)
-              + 11.13 * bool(ttData.move)
-              - std::clamp((ss - 1)->statScore, -16384, 16384) * -2.74 / 16384;
-
-            if (nullValue >= beta - nearMissMargin)
-                depth--;
-        }
+<<<<<<< HEAD
+        else if (nullValue >= beta - 57 && depth >= 2)
+            depth--;
+=======
+        else if (nullValue >= beta - 57 && depth >= 2)
+            depth--;
+>>>>>>> master
     }
 
     improving |= ss->staticEval >= beta;
@@ -1286,7 +1339,7 @@ moves_loop:  // When in check, search starts here
                 history += 69 * mainHistory[us][move.raw()] / 32;
 
                 // (*Scaler): Generally, lower divisors scale well
-                lmrDepth += history / lmr_divisor(depth);
+                lmrDepth += lmr_history(history, depth);
 
                 Value futilityValue =
                   ss->staticEval + 112 * lmrDepth + 86 * (ss->staticEval > alpha) + 152;
@@ -1897,7 +1950,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
 }
 
 int Search::Worker::reduction(bool i, Depth d, int mn) const {
-    int reductionScale = reductions[d] * reductions[mn];
+    const unsigned reductionScale = reductions[d] * reductions[mn];
     return reductionScale + !i * reductionScale * 193 / 512 + 961;
 }
 
@@ -2132,6 +2185,17 @@ void SearchManager::check_time(Search::Worker& worker) {
         || (worker.limits.movetime && elapsed >= worker.limits.movetime)
         || (worker.limits.nodes && worker.threads.nodes_searched() >= worker.limits.nodes))
         worker.threads.stop = true;
+}
+
+void SearchManager::clear() {
+    // These two affect the time taken on the first move of a game:
+    bestPreviousAverageScore = VALUE_INFINITE;
+    previousTimeReduction    = 0.85;
+
+    callsCnt           = 0;
+    bestPreviousScore  = VALUE_INFINITE;
+    originalTimeAdjust = -1;
+    tm.clear();
 }
 
 // Used to correct and extend PVs for moves that have a TB (but not a mate) score.

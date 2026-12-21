@@ -131,6 +131,7 @@ struct Stack {
     int                       cutoffCnt;
     int                       reduction;
     int                       priorNMPFailHigh;
+    Value                     evalRecord;
 };
 
 
@@ -300,6 +301,8 @@ class SearchManager {
                    const ThreadPool&         threads,
                    const TranspositionTable& tt,
                    Depth                     depth);
+
+    void clear();
 
     Stockfish::TimeManagement tm;
     double                    originalTimeAdjust;
