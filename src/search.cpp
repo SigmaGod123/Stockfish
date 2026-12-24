@@ -52,13 +52,6 @@
 
 namespace Stockfish {
 
-int nearNullBase = 57;
-int nearNullEval = 0;
-int nearNullTT   = 0;
-int nearNullStat = 0;
-TUNE(SetRange(0, 100), nearNullBase, SetRange(0, 256), nearNullEval, SetRange(-32, 96), nearNullTT,
-    SetRange(-64, 64), nearNullStat);
-
 inline int lmr_history(int history, int depth) {
     // The weighted sum of four i16 histories has magnitude below 2^18.
     // Rounding the reciprocal up adds less than 2^-14 to the quotient
@@ -1176,9 +1169,9 @@ Value Search::Worker::search(
         else if (nullValue < beta && depth >= 2)
         {
             const int nearMissMargin =
-              nearNullBase + std::clamp(int(ss->staticEval - beta), 0, 600) * nearNullEval / 1024
-              + nearNullTT * bool(ttData.move)
-              - std::clamp((ss - 1)->statScore, -16384, 16384) * nearNullStat / 16384;
+              56.68 + std::clamp(int(ss->staticEval - beta), 0, 600) * 11.62 / 1024
+              - 4.47 * bool(ttData.move)
+              - std::clamp((ss - 1)->statScore, -16384, 16384) * 1.64 / 16384;
 
             if (nullValue >= beta - nearMissMargin)
                 depth--;
