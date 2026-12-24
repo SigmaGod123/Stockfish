@@ -131,6 +131,13 @@ class TestCLI(metaclass=OrderedClassMembers):
         )
         assert self.stockfish.process.returncode == 0
 
+    def test_export_net_path_with_spaces(self):
+        self.stockfish = Stockfish(["export_net", "my  exported net.nnue"], True)
+        assert self.stockfish.process.returncode == 0
+        assert os.path.isfile("my  exported net.nnue")
+        assert not os.path.exists("my")
+        os.remove("my  exported net.nnue")
+
     # verify the generated net equals the base net
 
     def test_network_equals_base(self):
@@ -249,6 +256,27 @@ class TestInteractive(metaclass=OrderedClassMembers):
         self.stockfish.send_command("position startpos")
         self.stockfish.send_command("go nodes 1000")
         self.stockfish.starts_with("bestmove")
+
+    # A previous search must not delay the first node limit check
+    def test_go_nodes_1_after_search(self):
+        self.stockfish.send_command("setoption name Threads value 1")
+        self.stockfish.send_command("ucinewgame")
+        self.stockfish.send_command("position startpos")
+        self.stockfish.send_command("go depth 12")
+        self.stockfish.starts_with("bestmove")
+        self.stockfish.send_command("position startpos moves e2e4 c7c5 g1f3")
+        self.stockfish.send_command("go nodes 1")
+
+        nodes = []
+
+        def check_nodes(output):
+            if match := re.search(r" nodes (\d+)", output):
+                nodes.append(int(match.group(1)))
+            return output.startswith("bestmove")
+
+        self.stockfish.check_output(check_nodes)
+        assert nodes and max(nodes) < 10, nodes
+        self.stockfish.send_command(f"setoption name Threads value {get_threads()}")
 
     def test_ucinewgame_and_startpos_moves(self):
         self.stockfish.send_command("ucinewgame")
@@ -1198,6 +1226,11 @@ class TestInvalidOptions(metaclass=OrderedClassMembers):
     def test_numa_garbage(self):
         self.stockfish.send_command("setoption name NumaPolicy value zzz")
         self.stockfish.expect("*NumaPolicy: invalid value 'zzz', keeping previous config.*")
+
+    # Consecutive spaces are part of the value, trailing whitespace is not
+    def test_consecutive_spaces_in_value(self):
+        self.stockfish.send_command("setoption name NumaPolicy value a  b \t")
+        self.stockfish.expect("*NumaPolicy: invalid value 'a  b', keeping previous config.*")
 
     def test_numa_malformed_range(self):
         self.stockfish.send_command("setoption name NumaPolicy value 0-")
