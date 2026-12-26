@@ -29,7 +29,6 @@
 #include <string>
 #include <string_view>
 #include <vector>
-#include <cstring>
 
 #include "history.h"
 #include "misc.h"
@@ -67,22 +66,18 @@ struct RootPVMoves: public std::vector<Move> {
 
 struct PVMoves: public ValueList<Move, MAX_PLY + 1> {
     void update(Move move, const PVMoves* childPv) {
-        assert(childPv == nullptr || childPv->size() <= MAX_PLY);
-        const usize childLength = childPv ? childPv->size() : 0;
-
         clear();
-        Move* out = make_space(childLength + 1);
-        out[0]    = move;
+        push_back(move);
 
         if (childPv)
-            std::memcpy(out + 1, childPv->begin(), childLength * sizeof(Move));
+            append(childPv->begin(), childPv->end());
     }
 
     PVMoves& operator=(const RootPVMoves& rhs) {
         const usize newSize = std::min(rhs.size(), usize(MAX_PLY));
 
         clear();
-        std::memcpy(make_space(newSize), rhs.data(), newSize * sizeof(Move));
+        append(rhs.data(), rhs.data() + newSize);
         return *this;
     }
 };
