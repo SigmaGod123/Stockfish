@@ -87,12 +87,7 @@ constexpr Bitboard operator|(Square s1, Square s2) { return square_bb(s1) | s2; 
 constexpr bool more_than_one(Bitboard b) { return b & (b - 1); }
 
 
-// rank_bb() and file_bb() return a bitboard representing all the squares on
-// the given file or rank.
-
-constexpr Bitboard rank_bb(Rank r) { return Rank1BB << (8 * r); }
-
-constexpr Bitboard rank_bb(Square s) { return rank_bb(rank_of(s)); }
+// file_bb() returns a bitboard representing all the squares on the given file.
 
 constexpr Bitboard file_bb(File f) { return FileABB << f; }
 

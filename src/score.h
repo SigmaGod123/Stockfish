@@ -46,16 +46,6 @@ class Score {
     Score() = default;
     Score(Value v, const Position& pos);
 
-    template<typename T>
-    bool is() const {
-        return std::holds_alternative<T>(score);
-    }
-
-    template<typename T>
-    T get() const {
-        return std::get<T>(score);
-    }
-
     template<typename F>
     decltype(auto) visit(F&& f) const {
         return std::visit(std::forward<F>(f), score);

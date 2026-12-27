@@ -204,8 +204,6 @@ struct SharedHistories {
 
     auto& continuationHistory() { return continuationHistoryBlock->table; }
 
-    usize get_size() const { return sizeMinus1 + 1; }
-
     auto& pawn_entry(const Position& pos) {
         return pawnHistory[pos.pawn_key() >> 1 & pawnHistSizeMinus1];
     }

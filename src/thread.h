@@ -92,8 +92,7 @@ class Thread {
     // require further work to make them properly generic while maintaining
     // appropriate specificity regarding search, from the point of view of an
     // outside user, so renaming of this function is left for whenever that happens.
-    void  wait_for_search_finished();
-    usize id() const { return idx; }
+    void wait_for_search_finished();
 
     LargePagePtr<Search::Worker> worker;
     std::function<void()>        jobFunc;
@@ -156,12 +155,9 @@ class ThreadPool {
 
     std::atomic_bool stop, increaseDepth;
 
-    auto cbegin() const noexcept { return threads.cbegin(); }
     auto begin() noexcept { return threads.begin(); }
     auto end() noexcept { return threads.end(); }
-    auto cend() const noexcept { return threads.cend(); }
     auto size() const noexcept { return threads.size(); }
-    auto empty() const noexcept { return threads.empty(); }
 
    private:
     std::vector<std::unique_ptr<Thread>> threads;
