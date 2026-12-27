@@ -77,7 +77,7 @@ HARD_MAX_FALSE_SKIP = 0.12
 HARD_MIN_SKIPS = 15
 REG_SCALE = 0.00015
 
-DEPTH_TIMEOUT = {13: 180, 14: 260, 15: 420, 16: 700, 17: 1100}
+DEPTH_TIMEOUT = {13: 300, 14: 450, 15: 700, 16: 1100, 17: 1600}
 
 OLD_BLOCK = """\
             // Intermediate re-search when a heavily reduced LMR search only just
@@ -369,13 +369,22 @@ def run_engine(exe: Path, params: dict, depth: int, measure: bool, timeout: int)
         env["SF_LMR_STATFILE"] = str(stat)
     else:
         env.pop("SF_LMR_STATFILE", None)
-    proc = subprocess.run(
-        [str(exe), "bench", "16", "1", str(depth), "default", "depth"],
-        text=True,
-        capture_output=True,
-        env=env,
-        timeout=timeout,
-    )
+    last_err = None
+    for attempt in range(3):
+        try:
+            proc = subprocess.run(
+                [str(exe), "bench", "16", "1", str(depth), "default", "depth"],
+                text=True,
+                capture_output=True,
+                env=env,
+                timeout=timeout,
+            )
+            break
+        except subprocess.TimeoutExpired as exc:
+            last_err = exc
+            log(f"  bench d{depth} timed out (attempt {attempt + 1}/3); retrying")
+    else:
+        raise last_err
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr[-500:] or proc.stdout[-500:] or f"exit {proc.returncode}")
     match = re.search(r"Nodes searched\s*:\s*(\d+)", proc.stdout + "\n" + proc.stderr)
