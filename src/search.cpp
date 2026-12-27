@@ -1098,7 +1098,7 @@ Value Search::Worker::search(
 
     // Step 8. Razoring
     // If eval is really low, skip search entirely and return the qsearch value
-    if (allNode && eval < alpha - 325 * depth - std::abs(correctionValue) / 187260 && !seekMate)
+    if (allNode && eval < alpha - 360 * depth - correctionValue / 131072 && !seekMate)
         return qsearch<NonPV>(pos, ss, alpha, beta);
 
     // Step 9. Futility pruning: child node
