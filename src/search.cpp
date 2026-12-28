@@ -89,6 +89,25 @@ constexpr u64 NODES_LIMIT_OUTPUT = 10'000'000;
 constexpr int SEARCHEDLIST_CAPACITY = 32;
 using SearchedList                  = ValueList<Move, SEARCHEDLIST_CAPACITY>;
 
+// Capture-history pruning is off unless SF_CAPTURE_HIST_MULT is set.
+// SF_CAPTURE_HIST_VERIFY searches the capture anyway and counts a miss when
+// that capture raises alpha, so a multiplier can be chosen without games.
+std::atomic<u64> captureHistCandidates{0};
+std::atomic<u64> captureHistBad{0};
+
+int capture_hist_prune_mult() {
+    static const int mult = [] {
+        const char* text = std::getenv("SF_CAPTURE_HIST_MULT");
+        return text ? std::max(0, std::atoi(text)) : 0;
+    }();
+    return mult;
+}
+
+bool capture_hist_prune_verify() {
+    static const bool verify = std::getenv("SF_CAPTURE_HIST_VERIFY") != nullptr;
+    return verify;
+}
+
 // Reductions lookup table indexed by depth or move number.
 const std::array<int, MAX_MOVES> reductions = [] {
     std::array<int, MAX_MOVES> table{};
@@ -296,6 +315,20 @@ void promote_best_tb_move(RootMoves& rootMoves, const usize pvIdx, const bool st
 }
 
 }  // namespace
+
+void Search::reset_capture_hist_prune_stats() {
+    captureHistCandidates.store(0, std::memory_order_relaxed);
+    captureHistBad.store(0, std::memory_order_relaxed);
+}
+
+void Search::print_capture_hist_prune_stats() {
+    if (!capture_hist_prune_mult() && !capture_hist_prune_verify())
+        return;
+
+    sync_cout << "info string capture_hist_prune mult " << capture_hist_prune_mult()
+              << " candidates " << captureHistCandidates.load(std::memory_order_relaxed) << " bad "
+              << captureHistBad.load(std::memory_order_relaxed) << sync_endl;
+}
 
 Search::Worker::Worker(SharedState&                   sharedState,
                        std::unique_ptr<SearchManager> sm,
@@ -1254,6 +1287,9 @@ moves_loop:  // When in check, search starts here
 
         ss->moveCount = ++moveCount;
 
+        bool  captureHistCandidate = false;
+        Value captureHistAlpha     = -VALUE_INFINITE;
+
         if (rootNode && is_mainthread() && nodes > NODES_LIMIT_OUTPUT)
             main_manager()->updates.onIter(
               {depth, UCIEngine::move(move, pos.is_chess960()), moveCount + pvIdx});
@@ -1313,6 +1349,18 @@ moves_loop:  // When in check, search starts here
                 if ((alpha >= VALUE_DRAW || pos.non_pawn_material(us) != PieceValue[movedPiece])
                     && !pos.see_ge(move, -margin))
                     continue;
+
+                // Capture history based pruning. Only captures that survived
+                // futility and SEE are candidates, and checking captures stay.
+                if (capture && !givesCheck && lmrDepth < 7 && capture_hist_prune_mult() > 0
+                    && captHist < -capture_hist_prune_mult() * depth)
+                {
+                    captureHistCandidates.fetch_add(1, std::memory_order_relaxed);
+                    captureHistCandidate = true;
+                    captureHistAlpha     = alpha;
+                    if (!capture_hist_prune_verify())
+                        continue;
+                }
             }
             else if (!ss->followPV || !PvNode)
             {
@@ -1561,6 +1609,11 @@ moves_loop:  // When in check, search starts here
         // principal variation or transposition table.
         if (threads.stop.load(std::memory_order_relaxed))
             return VALUE_ZERO;
+
+        // A verified candidate is a miss when the capture raises the score
+        // this node had already reached.
+        if (captureHistCandidate && value > captureHistAlpha)
+            captureHistBad.fetch_add(1, std::memory_order_relaxed);
 
         if (rootNode)
         {

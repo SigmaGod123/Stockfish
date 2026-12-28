@@ -389,6 +389,11 @@ struct ConthistBonus {
 };
 
 
+// Local tuning support for capture-history pruning. Inactive unless
+// SF_CAPTURE_HIST_MULT is set in the environment.
+void reset_capture_hist_prune_stats();
+void print_capture_hist_prune_stats();
+
 }  // namespace Search
 
 }  // namespace Stockfish
