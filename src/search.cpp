@@ -89,6 +89,27 @@ constexpr u64 NODES_LIMIT_OUTPUT = 10'000'000;
 constexpr int SEARCHEDLIST_CAPACITY = 32;
 using SearchedList                  = ValueList<Move, SEARCHEDLIST_CAPACITY>;
 
+// Null-move extra reduction is off unless SF_NMP_EXTRA is set.
+// SF_NMP_EXTRA_VERIFY keeps the normal reduction and counts a false cutoff
+// when the deeper reduction would fail to confirm a cutoff the normal one made,
+// and a missed cutoff when the deeper reduction cuts and the normal one does not.
+std::atomic<u64> nmpExtraTried{0};
+std::atomic<u64> nmpExtraFalse{0};
+std::atomic<u64> nmpExtraMissed{0};
+
+int nmp_extra_plies() {
+    static const int extra = [] {
+        const char* text = std::getenv("SF_NMP_EXTRA");
+        return text ? std::max(0, std::atoi(text)) : 0;
+    }();
+    return extra;
+}
+
+bool nmp_extra_verify() {
+    static const bool verify = std::getenv("SF_NMP_EXTRA_VERIFY") != nullptr;
+    return verify;
+}
+
 // Reductions lookup table indexed by depth or move number.
 const std::array<int, MAX_MOVES> reductions = [] {
     std::array<int, MAX_MOVES> table{};
@@ -296,6 +317,22 @@ void promote_best_tb_move(RootMoves& rootMoves, const usize pvIdx, const bool st
 }
 
 }  // namespace
+
+void Search::reset_nmp_extra_stats() {
+    nmpExtraTried.store(0, std::memory_order_relaxed);
+    nmpExtraFalse.store(0, std::memory_order_relaxed);
+    nmpExtraMissed.store(0, std::memory_order_relaxed);
+}
+
+void Search::print_nmp_extra_stats() {
+    if (!nmp_extra_plies() && !nmp_extra_verify())
+        return;
+
+    sync_cout << "info string nmp_extra extra " << nmp_extra_plies() << " tried "
+              << nmpExtraTried.load(std::memory_order_relaxed) << " false "
+              << nmpExtraFalse.load(std::memory_order_relaxed) << " missed "
+              << nmpExtraMissed.load(std::memory_order_relaxed) << sync_endl;
+}
 
 Search::Worker::Worker(SharedState&                   sharedState,
                        std::unique_ptr<SearchManager> sm,
@@ -1127,11 +1164,35 @@ Value Search::Worker::search(
         Depth R = 7 + depth / 3 + std::clamp((ss->staticEval - beta) / 261, 0, ss->ply / 2)
                 - int(threadIdx & 1);
         R -= seekMate * R / 2;
+
+        // A previous null-move cutoff means passing already held beta, so the
+        // next null move can be reduced further. Verification searches both
+        // reductions and keeps the normal one.
+        const bool extraNmp = ss->priorNMPFailHigh > 0 && nmp_extra_plies() > 0;
+        if (extraNmp && !nmp_extra_verify())
+            R += nmp_extra_plies();
+
         do_null_move(pos, ss);
 
         Value nullValue = -search<NonPV>(pos, ss + 1, -beta, -beta + 1, depth - R, false);
 
         undo_null_move(pos);
+
+        if (extraNmp && nmp_extra_verify())
+        {
+            do_null_move(pos, ss);
+            Value reducedValue =
+              -search<NonPV>(pos, ss + 1, -beta, -beta + 1, depth - R - nmp_extra_plies(), false);
+            undo_null_move(pos);
+
+            const bool normalCut  = nullValue >= beta && !is_win(nullValue);
+            const bool reducedCut = reducedValue >= beta && !is_win(reducedValue);
+            nmpExtraTried.fetch_add(1, std::memory_order_relaxed);
+            if (reducedCut && !normalCut)
+                nmpExtraFalse.fetch_add(1, std::memory_order_relaxed);
+            if (normalCut && !reducedCut)
+                nmpExtraMissed.fetch_add(1, std::memory_order_relaxed);
+        }
 
         // Do not return unproven mate or TB scores
         if (nullValue >= beta && !is_win(nullValue))
