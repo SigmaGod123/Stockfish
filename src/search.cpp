@@ -89,7 +89,8 @@ constexpr u64 NODES_LIMIT_OUTPUT = 10'000'000;
 constexpr int SEARCHEDLIST_CAPACITY = 32;
 using SearchedList                  = ValueList<Move, SEARCHEDLIST_CAPACITY>;
 
-// Near-null margin stays 57 unless SF_NEARNULL_R_SCALE or SF_NEARNULL_R_PROP is set.
+// Near-null margin stays 57 unless a near-null tuning variable is set.
+// SF_NEARNULL_X selects 57 - 4 * clamp(R - x, -4, 4).
 // Collection leaves the margin unchanged and counts fail-lows by the null-move reduction.
 constexpr int NEARNULL_R_BUCKETS = 32;
 
@@ -121,9 +122,34 @@ bool nearNull_proportional() {
     return proportional;
 }
 
+bool nearNull_x_enabled() {
+    static const bool enabled = std::getenv("SF_NEARNULL_X") != nullptr;
+    return enabled;
+}
+
+int nearNull_x_center() {
+    static const int center = [] {
+        const char* text = std::getenv("SF_NEARNULL_X");
+        return text ? std::atoi(text) : 10;
+    }();
+    return center;
+}
+
+int nearNull_delta_bound(const char* name, int fallback) {
+    const char* text = std::getenv(name);
+    return text ? std::atoi(text) : fallback;
+}
+
 int nearNull_margin(Depth R) {
     int margin = 57;
-    if (nearNull_proportional())
+    if (nearNull_x_enabled())
+    {
+        static const int lo    = nearNull_delta_bound("SF_NEARNULL_DELTA_MIN", -4);
+        static const int hi    = nearNull_delta_bound("SF_NEARNULL_DELTA_MAX", 4);
+        const int        delta = std::clamp(int(R) - nearNull_x_center(), lo, hi);
+        margin                 = 57 - 4 * delta;
+    }
+    else if (nearNull_proportional())
         margin = 57 * int(R) / 10;
     else if (nearNull_scaled())
         margin = 57 + nearNull_scale() * (int(R) - 10);
