@@ -1163,7 +1163,7 @@ Value Search::Worker::search(
         // to hold beta, so search the rest of the node one ply shallower.
         else if (depth >= 2)
         {
-            const int nearNullMargin = std::clamp(57 + 8 * (int(R) - 10), 8, 240);
+            const int nearNullMargin = 57 - 4 * std::clamp(int(R) - 10, -4, 4);
             if (nullValue >= beta - nearNullMargin)
                 depth--;
         }
