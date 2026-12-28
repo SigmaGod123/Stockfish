@@ -20,7 +20,6 @@
 
 #include <algorithm>
 #include <cassert>
-#include <cstdlib>
 #include <filesystem>
 #include <iosfwd>
 #include <memory>
@@ -74,11 +73,7 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
     options.add(  //
       "NumaPolicy", Option("auto", [this](const Option& o) {
           if (!set_numa_config_from_option(o))
-          {
-              sync_cout << "info string CRITICAL ERROR: NumaPolicy: invalid value '"
-                        << std::string(o) << "'" << sync_endl;
-              std::exit(EXIT_FAILURE);
-          }
+              return "NumaPolicy: invalid value '" + std::string(o) + "', keeping previous config.";
           return numa_config_information_as_string() + "\n"
                + thread_allocation_information_as_string();
       }));
@@ -299,10 +294,8 @@ LazyNumaReplicatedSystemWide<NN::Network> Engine::load_default_network() {
     {
         usize id = hash_string(EvalFileDefaultName);
 
-        // Another build at the same path may store the network differently, and its version can
-        // have the same name.
+        // Another version at the same path may store the network differently.
         hash_combine(id, hash_string(engine_version_info()));
-        hash_combine(id, NN::Network::get_layout_hash());
 
 #if defined(ARCH)
         // A universal binary holds several architectures, which store the network differently.
