@@ -389,6 +389,11 @@ struct ConthistBonus {
 };
 
 
+// Local tuning support for shallower ProbCut when the opponent worsens.
+// Inactive unless SF_PROBCUT_WORSENING is set in the environment.
+void reset_probcut_worsening_stats();
+void print_probcut_worsening_stats();
+
 }  // namespace Search
 
 }  // namespace Stockfish

@@ -89,6 +89,23 @@ constexpr u64 NODES_LIMIT_OUTPUT = 10'000'000;
 constexpr int SEARCHEDLIST_CAPACITY = 32;
 using SearchedList                  = ValueList<Move, SEARCHEDLIST_CAPACITY>;
 
+// Shallower ProbCut when the opponent's evaluation worsened is off unless
+// SF_PROBCUT_WORSENING is set. Verification keeps the normal ProbCut depth and
+// counts a false cutoff when the shallower search fails high and the normal one does not.
+std::atomic<u64> probCutTried{0};
+std::atomic<u64> probCutFalse{0};
+std::atomic<u64> probCutMissed{0};
+
+bool probcut_worsening_enabled() {
+    static const bool enabled = std::getenv("SF_PROBCUT_WORSENING") != nullptr;
+    return enabled;
+}
+
+bool probcut_worsening_verify() {
+    static const bool verify = std::getenv("SF_PROBCUT_WORSENING_VERIFY") != nullptr;
+    return verify;
+}
+
 // Reductions lookup table indexed by depth or move number.
 const std::array<int, MAX_MOVES> reductions = [] {
     std::array<int, MAX_MOVES> table{};
@@ -296,6 +313,22 @@ void promote_best_tb_move(RootMoves& rootMoves, const usize pvIdx, const bool st
 }
 
 }  // namespace
+
+void Search::reset_probcut_worsening_stats() {
+    probCutTried.store(0, std::memory_order_relaxed);
+    probCutFalse.store(0, std::memory_order_relaxed);
+    probCutMissed.store(0, std::memory_order_relaxed);
+}
+
+void Search::print_probcut_worsening_stats() {
+    if (!probcut_worsening_enabled() && !probcut_worsening_verify())
+        return;
+
+    sync_cout << "info string probcut_worsening tried "
+              << probCutTried.load(std::memory_order_relaxed) << " false "
+              << probCutFalse.load(std::memory_order_relaxed) << " missed "
+              << probCutMissed.load(std::memory_order_relaxed) << sync_endl;
+}
 
 Search::Worker::Worker(SharedState&                   sharedState,
                        std::unique_ptr<SearchManager> sm,
@@ -1184,6 +1217,9 @@ Value Search::Worker::search(
 
         MovePicker mp(pos, ttData.move, probCutBeta - ss->staticEval, &captureHistory);
         Depth      probCutDepth = depth - (improving ? 5 : 3);
+        const bool worsenCut    = !improving && opponentWorsening && probcut_worsening_enabled();
+        if (worsenCut && !probcut_worsening_verify())
+            probCutDepth = depth - 5;
 
         while ((move = mp.next_move()) != Move::none())
         {
@@ -1199,9 +1235,29 @@ Value Search::Worker::search(
             value = -qsearch<NonPV>(pos, ss + 1, -probCutBeta, -probCutBeta + 1);
 
             // If the qsearch held, perform the regular search
-            if (value >= probCutBeta && probCutDepth > 0)
+            const bool qsearchHeld = value >= probCutBeta;
+            if (qsearchHeld && probCutDepth > 0)
                 value = -search<NonPV>(pos, ss + 1, -probCutBeta, -probCutBeta + 1, probCutDepth,
                                        !cutNode);
+
+            if (worsenCut && probcut_worsening_verify() && qsearchHeld)
+            {
+                Value shallowValue = value;
+                Depth shallowDepth = depth - 5;
+                if (shallowDepth > 0)
+                    shallowValue = -search<NonPV>(pos, ss + 1, -probCutBeta, -probCutBeta + 1,
+                                                  shallowDepth, !cutNode);
+                else
+                    shallowValue = -qsearch<NonPV>(pos, ss + 1, -probCutBeta, -probCutBeta + 1);
+
+                const bool normalCut  = value >= probCutBeta;
+                const bool shallowCut = shallowValue >= probCutBeta;
+                probCutTried.fetch_add(1, std::memory_order_relaxed);
+                if (shallowCut && !normalCut)
+                    probCutFalse.fetch_add(1, std::memory_order_relaxed);
+                if (normalCut && !shallowCut)
+                    probCutMissed.fetch_add(1, std::memory_order_relaxed);
+            }
 
             undo_move(pos, move);
 
