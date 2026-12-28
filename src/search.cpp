@@ -89,6 +89,22 @@ constexpr u64 NODES_LIMIT_OUTPUT = 10'000'000;
 constexpr int SEARCHEDLIST_CAPACITY = 32;
 using SearchedList                  = ValueList<Move, SEARCHEDLIST_CAPACITY>;
 
+// Skipping razoring in improving positions is off unless SF_RAZOR_IMPROVING is set.
+// Verification still searches the node and counts a miss when that search fails high
+// after razoring would have returned a quiescence fail-low.
+std::atomic<u64> razorTried{0};
+std::atomic<u64> razorBad{0};
+
+bool razor_improving_enabled() {
+    static const bool enabled = std::getenv("SF_RAZOR_IMPROVING") != nullptr;
+    return enabled;
+}
+
+bool razor_improving_verify() {
+    static const bool verify = std::getenv("SF_RAZOR_IMPROVING_VERIFY") != nullptr;
+    return verify;
+}
+
 // Reductions lookup table indexed by depth or move number.
 const std::array<int, MAX_MOVES> reductions = [] {
     std::array<int, MAX_MOVES> table{};
@@ -296,6 +312,19 @@ void promote_best_tb_move(RootMoves& rootMoves, const usize pvIdx, const bool st
 }
 
 }  // namespace
+
+void Search::reset_razor_improving_stats() {
+    razorTried.store(0, std::memory_order_relaxed);
+    razorBad.store(0, std::memory_order_relaxed);
+}
+
+void Search::print_razor_improving_stats() {
+    if (!razor_improving_enabled() && !razor_improving_verify())
+        return;
+
+    sync_cout << "info string razor_improving tried " << razorTried.load(std::memory_order_relaxed)
+              << " bad " << razorBad.load(std::memory_order_relaxed) << sync_endl;
+}
 
 Search::Worker::Worker(SharedState&                   sharedState,
                        std::unique_ptr<SearchManager> sm,
@@ -1080,6 +1109,19 @@ Value Search::Worker::search(
         }
     }
 
+    bool  razorVerify  = false;
+    Value razorValue   = VALUE_NONE;
+    auto  finish_razor = [&](Value v) {
+        if (razorVerify)
+        {
+            razorTried.fetch_add(1, std::memory_order_relaxed);
+            if (v >= beta && razorValue < beta)
+                razorBad.fetch_add(1, std::memory_order_relaxed);
+            return razorValue;
+        }
+        return v;
+    };
+
     if (ss->inCheck)
         goto moves_loop;
 
@@ -1097,7 +1139,17 @@ Value Search::Worker::search(
     // Step 8. Razoring
     // If eval is really low, skip search entirely and return the qsearch value
     if (allNode && eval < alpha - 339 * depth && !seekMate)
-        return qsearch<NonPV>(pos, ss, alpha, beta);
+    {
+        const bool skipRazor = improving && razor_improving_enabled();
+        if (!skipRazor && !(improving && razor_improving_verify()))
+            return qsearch<NonPV>(pos, ss, alpha, beta);
+
+        if (improving && razor_improving_verify())
+        {
+            razorValue  = qsearch<NonPV>(pos, ss, alpha, beta);
+            razorVerify = true;
+        }
+    }
 
     // Step 9. Futility pruning: child node
     // The depth condition is important for mate finding. It should NOT be tuned.
@@ -1112,7 +1164,7 @@ Value Search::Worker::search(
                              + std::abs(correctionValue) / 187260;
 
         if (eval - futilityMargin >= beta)
-            return (702 * beta + 322 * eval) / 1024;
+            return finish_razor((702 * beta + 322 * eval) / 1024);
     }
 
     // Step 10. Null move search with verification search
@@ -1139,7 +1191,7 @@ Value Search::Worker::search(
             if (nmpMinPly || depth < 16)
             {
                 ++ss->priorNMPFailHigh;
-                return nullValue;
+                return finish_razor(nullValue);
             }
 
             // Recursive verification is not allowed
@@ -1156,7 +1208,7 @@ Value Search::Worker::search(
             if (v >= beta)
             {
                 ++ss->priorNMPFailHigh;
-                return nullValue;
+                return finish_razor(nullValue);
             }
         }
         // If the null move search only just failed low, a real move is likely
@@ -1212,7 +1264,7 @@ Value Search::Worker::search(
                                probCutDepth + 1, move, unadjustedStaticEval, tt.generation());
 
                 if (!is_decisive(value))
-                    return value - (probCutBeta - beta);
+                    return finish_razor(value - (probCutBeta - beta));
             }
         }
     }
@@ -1223,7 +1275,7 @@ moves_loop:  // When in check, search starts here
     probCutBeta = beta + 404;
     if ((ttData.bound & BOUND_LOWER) && ttData.depth >= depth - 4 && ttData.value >= probCutBeta
         && !is_decisive(beta) && is_valid(ttData.value) && !is_decisive(ttData.value) && !seekMate)
-        return probCutBeta;
+        return finish_razor(probCutBeta);
 
     const PieceToHistory* contHist[] = {
       (ss - 1)->continuationHistory, (ss - 2)->continuationHistory, (ss - 3)->continuationHistory,
@@ -1406,7 +1458,7 @@ moves_loop:  // When in check, search starts here
                     update_correction_history(pos, ss, *this, 1098 * bonus / 1024);
                 }
 
-                return value;
+                return finish_razor(value);
             }
 
             // Negative extensions
@@ -1718,7 +1770,7 @@ moves_loop:  // When in check, search starts here
 
     // The search is now complete
     assert(-VALUE_INFINITE < bestValue && bestValue < VALUE_INFINITE);
-    return bestValue;
+    return finish_razor(bestValue);
 }
 
 
