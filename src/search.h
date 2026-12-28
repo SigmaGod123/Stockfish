@@ -389,6 +389,11 @@ struct ConthistBonus {
 };
 
 
+// Local tuning support for a near-null margin that depends on the null-move reduction.
+// Inactive unless SF_NEARNULL_R_COLLECT, SF_NEARNULL_R_SCALE, or SF_NEARNULL_R_PROP is set.
+void reset_near_null_stats();
+void print_near_null_stats();
+
 }  // namespace Search
 
 }  // namespace Stockfish

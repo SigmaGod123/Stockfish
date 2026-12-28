@@ -89,6 +89,62 @@ constexpr u64 NODES_LIMIT_OUTPUT = 10'000'000;
 constexpr int SEARCHEDLIST_CAPACITY = 32;
 using SearchedList                  = ValueList<Move, SEARCHEDLIST_CAPACITY>;
 
+// Near-null margin stays 57 unless SF_NEARNULL_R_SCALE or SF_NEARNULL_R_PROP is set.
+// Collection leaves the margin unchanged and counts fail-lows by the null-move reduction.
+constexpr int NEARNULL_R_BUCKETS = 32;
+
+std::atomic<u64> nearNullFail[NEARNULL_R_BUCKETS]{};
+std::atomic<u64> nearNullFire[NEARNULL_R_BUCKETS]{};
+std::atomic<u64> nearNullMissSum[NEARNULL_R_BUCKETS]{};
+std::atomic<u64> nearNullBand[NEARNULL_R_BUCKETS][5]{};
+
+bool nearNull_collect() {
+    static const bool collect = std::getenv("SF_NEARNULL_R_COLLECT") != nullptr;
+    return collect;
+}
+
+bool nearNull_scaled() {
+    static const bool scaled = std::getenv("SF_NEARNULL_R_SCALE") != nullptr;
+    return scaled;
+}
+
+int nearNull_scale() {
+    static const int scale = [] {
+        const char* text = std::getenv("SF_NEARNULL_R_SCALE");
+        return text ? std::atoi(text) : 0;
+    }();
+    return scale;
+}
+
+bool nearNull_proportional() {
+    static const bool proportional = std::getenv("SF_NEARNULL_R_PROP") != nullptr;
+    return proportional;
+}
+
+int nearNull_margin(Depth R) {
+    int margin = 57;
+    if (nearNull_proportional())
+        margin = 57 * int(R) / 10;
+    else if (nearNull_scaled())
+        margin = 57 + nearNull_scale() * (int(R) - 10);
+    return std::clamp(margin, 8, 240);
+}
+
+void record_near_null(Depth R, Value beta, Value nullValue, bool fired) {
+    if (!nearNull_collect() || nullValue >= beta)
+        return;
+
+    const int bucket = std::clamp(int(R), 0, NEARNULL_R_BUCKETS - 1);
+    const int miss   = std::min(int(beta - nullValue), 1000);
+    nearNullFail[bucket].fetch_add(1, std::memory_order_relaxed);
+    nearNullMissSum[bucket].fetch_add(u64(miss), std::memory_order_relaxed);
+    if (fired)
+        nearNullFire[bucket].fetch_add(1, std::memory_order_relaxed);
+
+    const int band = miss <= 20 ? 0 : miss <= 40 ? 1 : miss <= 57 ? 2 : miss <= 80 ? 3 : 4;
+    nearNullBand[bucket][band].fetch_add(1, std::memory_order_relaxed);
+}
+
 // Reductions lookup table indexed by depth or move number.
 const std::array<int, MAX_MOVES> reductions = [] {
     std::array<int, MAX_MOVES> table{};
@@ -296,6 +352,36 @@ void promote_best_tb_move(RootMoves& rootMoves, const usize pvIdx, const bool st
 }
 
 }  // namespace
+
+void Search::reset_near_null_stats() {
+    for (int i = 0; i < NEARNULL_R_BUCKETS; ++i)
+    {
+        nearNullFail[i].store(0, std::memory_order_relaxed);
+        nearNullFire[i].store(0, std::memory_order_relaxed);
+        nearNullMissSum[i].store(0, std::memory_order_relaxed);
+        for (int band = 0; band < 5; ++band)
+            nearNullBand[i][band].store(0, std::memory_order_relaxed);
+    }
+}
+
+void Search::print_near_null_stats() {
+    if (!nearNull_collect())
+        return;
+
+    std::string line = "info string nearnull_r";
+    for (int i = 0; i < NEARNULL_R_BUCKETS; ++i)
+    {
+        const u64 fail = nearNullFail[i].load(std::memory_order_relaxed);
+        if (!fail)
+            continue;
+        line += " " + std::to_string(i) + ":" + std::to_string(fail) + ":"
+              + std::to_string(nearNullFire[i].load(std::memory_order_relaxed)) + ":"
+              + std::to_string(nearNullMissSum[i].load(std::memory_order_relaxed));
+        for (int band = 0; band < 5; ++band)
+            line += ":" + std::to_string(nearNullBand[i][band].load(std::memory_order_relaxed));
+    }
+    sync_cout << line << sync_endl;
+}
 
 Search::Worker::Worker(SharedState&                   sharedState,
                        std::unique_ptr<SearchManager> sm,
@@ -1161,8 +1247,13 @@ Value Search::Worker::search(
         }
         // If the null move search only just failed low, a real move is likely
         // to hold beta, so search the rest of the node one ply shallower.
-        else if (nullValue >= beta - 57 && depth >= 2)
-            depth--;
+        else if (depth >= 2)
+        {
+            const bool fired = nullValue >= beta - nearNull_margin(R);
+            record_near_null(R, beta, nullValue, fired);
+            if (fired)
+                depth--;
+        }
     }
 
     improving |= ss->staticEval >= beta;
