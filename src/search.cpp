@@ -91,6 +91,7 @@ using SearchedList                  = ValueList<Move, SEARCHEDLIST_CAPACITY>;
 
 // Near-null margin stays 57 unless a near-null tuning variable is set.
 // SF_NEARNULL_X selects 57 - 4 * clamp(R - x, -4, 4).
+// SF_NEARNULL_REMAIN_FACTOR selects 57 + factor * clamp(depth - R - center, -4, 4).
 // Collection leaves the margin unchanged and counts fail-lows by the null-move reduction.
 constexpr int NEARNULL_R_BUCKETS = 32;
 
@@ -98,6 +99,7 @@ std::atomic<u64> nearNullFail[NEARNULL_R_BUCKETS]{};
 std::atomic<u64> nearNullFire[NEARNULL_R_BUCKETS]{};
 std::atomic<u64> nearNullMissSum[NEARNULL_R_BUCKETS]{};
 std::atomic<u64> nearNullBand[NEARNULL_R_BUCKETS][5]{};
+std::atomic<u64> nearNullRemain[NEARNULL_R_BUCKETS]{};
 
 bool nearNull_collect() {
     static const bool collect = std::getenv("SF_NEARNULL_R_COLLECT") != nullptr;
@@ -140,9 +142,35 @@ int nearNull_delta_bound(const char* name, int fallback) {
     return text ? std::atoi(text) : fallback;
 }
 
-int nearNull_margin(Depth R) {
+bool nearNull_remain_enabled() {
+    static const bool enabled = std::getenv("SF_NEARNULL_REMAIN_FACTOR") != nullptr;
+    return enabled;
+}
+
+int nearNull_remain_factor() {
+    static const int factor = [] {
+        const char* text = std::getenv("SF_NEARNULL_REMAIN_FACTOR");
+        return text ? std::atoi(text) : 0;
+    }();
+    return factor;
+}
+
+int nearNull_remain_center() {
+    static const int center = [] {
+        const char* text = std::getenv("SF_NEARNULL_REMAIN_CENTER");
+        return text ? std::atoi(text) : 0;
+    }();
+    return center;
+}
+
+int nearNull_margin(Depth depth, Depth R) {
     int margin = 57;
-    if (nearNull_x_enabled())
+    if (nearNull_remain_enabled())
+    {
+        const int delta = std::clamp(int(depth - R) - nearNull_remain_center(), -4, 4);
+        margin          = 57 + nearNull_remain_factor() * delta;
+    }
+    else if (nearNull_x_enabled())
     {
         static const int lo    = nearNull_delta_bound("SF_NEARNULL_DELTA_MIN", -4);
         static const int hi    = nearNull_delta_bound("SF_NEARNULL_DELTA_MAX", 4);
@@ -156,9 +184,12 @@ int nearNull_margin(Depth R) {
     return std::clamp(margin, 8, 240);
 }
 
-void record_near_null(Depth R, Value beta, Value nullValue, bool fired) {
+void record_near_null(Depth depth, Depth R, Value beta, Value nullValue, bool fired) {
     if (!nearNull_collect() || nullValue >= beta)
         return;
+
+    const int remain = std::clamp(int(depth - R) + 16, 0, NEARNULL_R_BUCKETS - 1);
+    nearNullRemain[remain].fetch_add(1, std::memory_order_relaxed);
 
     const int bucket = std::clamp(int(R), 0, NEARNULL_R_BUCKETS - 1);
     const int miss   = std::min(int(beta - nullValue), 1000);
@@ -387,6 +418,7 @@ void Search::reset_near_null_stats() {
         nearNullMissSum[i].store(0, std::memory_order_relaxed);
         for (int band = 0; band < 5; ++band)
             nearNullBand[i][band].store(0, std::memory_order_relaxed);
+        nearNullRemain[i].store(0, std::memory_order_relaxed);
     }
 }
 
@@ -407,6 +439,15 @@ void Search::print_near_null_stats() {
             line += ":" + std::to_string(nearNullBand[i][band].load(std::memory_order_relaxed));
     }
     sync_cout << line << sync_endl;
+
+    std::string remain = "info string nearnull_remain";
+    for (int i = 0; i < NEARNULL_R_BUCKETS; ++i)
+    {
+        const u64 count = nearNullRemain[i].load(std::memory_order_relaxed);
+        if (count)
+            remain += " " + std::to_string(i - 16) + ":" + std::to_string(count);
+    }
+    sync_cout << remain << sync_endl;
 }
 
 Search::Worker::Worker(SharedState&                   sharedState,
@@ -1275,8 +1316,8 @@ Value Search::Worker::search(
         // to hold beta, so search the rest of the node one ply shallower.
         else if (depth >= 2)
         {
-            const bool fired = nullValue >= beta - nearNull_margin(R);
-            record_near_null(R, beta, nullValue, fired);
+            const bool fired = nullValue >= beta - nearNull_margin(depth, R);
+            record_near_null(depth, R, beta, nullValue, fired);
             if (fired)
                 depth--;
         }
