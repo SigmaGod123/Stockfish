@@ -389,6 +389,11 @@ struct ConthistBonus {
 };
 
 
+// Local tuning support for skipping razoring when improving.
+// Inactive unless SF_RAZOR_IMPROVING is set in the environment.
+void reset_razor_improving_stats();
+void print_razor_improving_stats();
+
 }  // namespace Search
 
 }  // namespace Stockfish
