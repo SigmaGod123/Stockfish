@@ -389,6 +389,11 @@ struct ConthistBonus {
 };
 
 
+// Local tuning support for the extra null-move reduction. Inactive unless
+// SF_NMP_EXTRA is set in the environment.
+void reset_nmp_extra_stats();
+void print_nmp_extra_stats();
+
 }  // namespace Search
 
 }  // namespace Stockfish
