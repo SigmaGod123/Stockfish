@@ -1161,8 +1161,12 @@ Value Search::Worker::search(
         }
         // If the null move search only just failed low, a real move is likely
         // to hold beta, so search the rest of the node one ply shallower.
-        else if (nullValue >= beta - 57 && depth >= 2)
-            depth--;
+        else if (depth >= 2)
+        {
+            const int nearNullMargin = 57 + 4 * std::clamp(int(depth - R) + 2, -4, 4);
+            if (nullValue >= beta - nearNullMargin)
+                depth--;
+        }
     }
 
     improving |= ss->staticEval >= beta;
