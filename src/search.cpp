@@ -1235,7 +1235,8 @@ moves_loop:  // When in check, search starts here
 
     value = bestValue;
 
-    int moveCount = 0;
+    int moveCount     = 0;
+    int failLowStreak = 0;
 
     // Step 14. Loop through all legal moves until no moves remain
     // or a beta cutoff occurs.
@@ -1480,6 +1481,10 @@ moves_loop:  // When in check, search starts here
             if (allNode)
                 r += r * 268 / (256 * depth + 286);
 
+            // Increase reduction for PvNodes if the last four searched moves all failed low
+            if (PvNode && failLowStreak >= 4)
+                r += 1024;
+
             // When seeking a mate, reduce non-checking moves more and checking moves less
             if (seekMate && r > 0)
                 r += (givesCheck ? -r : r) / 4;
@@ -1561,6 +1566,8 @@ moves_loop:  // When in check, search starts here
         // principal variation or transposition table.
         if (threads.stop.load(std::memory_order_relaxed))
             return VALUE_ZERO;
+
+        failLowStreak = value > alpha ? 0 : failLowStreak + 1;
 
         if (rootNode)
         {
