@@ -1481,8 +1481,8 @@ moves_loop:  // When in check, search starts here
             if (allNode)
                 r += r * 268 / (256 * depth + 286);
 
-            // Increase reduction if the last three searched moves all failed low
-            if (failLowStreak >= 3)
+            // Increase reduction for PvNodes if the last four searched moves all failed low
+            if (PvNode && failLowStreak >= 4)
                 r += 1024;
 
             // When seeking a mate, reduce non-checking moves more and checking moves less
