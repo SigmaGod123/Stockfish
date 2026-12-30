@@ -90,7 +90,7 @@ constexpr int SEARCHEDLIST_CAPACITY = 32;
 using SearchedList                  = ValueList<Move, SEARCHEDLIST_CAPACITY>;
 
 // Local tuning support. SF_LMR_STREAK=n adds one ply of LMR reduction once the last
-// n searched siblings all failed low. SF_LMR_STREAK_COLLECT counts LMR outcomes by
+// n searched siblings all failed low, and SF_LMR_STREAK_PV limits that to PV nodes. SF_LMR_STREAK_COLLECT counts LMR outcomes by
 // streak length and by move count. The search is unchanged when neither is set.
 constexpr int STREAK_BUCKETS = 64;
 constexpr int STREAK_DEPTHS  = 4;
@@ -106,13 +106,18 @@ int streak_limit() {
     return n;
 }
 
+bool streak_pv_only() {
+    static const bool pvOnly = std::getenv("SF_LMR_STREAK_PV") != nullptr;
+    return pvOnly;
+}
+
 bool streak_collect() {
     static const bool collect = std::getenv("SF_LMR_STREAK_COLLECT") != nullptr;
     return collect;
 }
 
 void record_lmr(int node, Depth depth, int streak, int moveCount, bool failHigh) {
-    const int band = depth <= 3 ? 0 : depth <= 6 ? 1 : depth <= 10 ? 2 : 3;
+    const int band      = depth <= 3 ? 0 : depth <= 6 ? 1 : depth <= 10 ? 2 : 3;
     const int bucket[2] = {std::min(streak, STREAK_BUCKETS - 1),
                            std::min(moveCount, STREAK_BUCKETS - 1)};
     for (int i = 0; i < 2; ++i)
@@ -1512,7 +1517,7 @@ moves_loop:  // When in check, search starts here
                 r += r * 268 / (256 * depth + 286);
 
             // Increase reduction if the last n searched siblings all failed low
-            if (failLowStreak >= streak_limit())
+            if (failLowStreak >= streak_limit() && (PvNode || !streak_pv_only()))
                 r += 1024;
 
             // When seeking a mate, reduce non-checking moves more and checking moves less
@@ -1601,8 +1606,10 @@ moves_loop:  // When in check, search starts here
             return VALUE_ZERO;
 
         if (streak_collect() && lmrApplied)
-            record_lmr(PvNode ? 0 : cutNode ? 1 : 2, lmrDepthIn, failLowStreak, moveCount,
-                       value > alpha);
+            record_lmr(PvNode    ? 0
+                       : cutNode ? 1
+                                 : 2,
+                       lmrDepthIn, failLowStreak, moveCount, value > alpha);
 
         failLowStreak = value > alpha ? 0 : failLowStreak + 1;
 

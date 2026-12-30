@@ -39,7 +39,7 @@ def pick(which: str, count: int) -> list[str]:
     return [rest[i * len(rest) // count] for i in range(count)]
 
 
-def run(engine: Path, fens: list[str], depth: int, extra: dict[str, str]):
+def run(engine: Path, fens: list[str], depth: int, extra: dict[str, str], hash_mb: int = 16):
     env = {k: v for k, v in os.environ.items() if not k.startswith("SF_LMR_")}
     env.update(extra)
     proc = subprocess.Popen(
@@ -51,7 +51,7 @@ def run(engine: Path, fens: list[str], depth: int, extra: dict[str, str]):
         proc.stdin.write(text + "\n")
         proc.stdin.flush()
 
-    send("setoption name Threads value 1\nsetoption name Hash value 16")
+    send(f"setoption name Threads value 1\nsetoption name Hash value {hash_mb}")
     results, stats = [], []
     for fen in fens:
         send(f"ucinewgame\nposition fen {fen}\ngo depth {depth}")
@@ -120,6 +120,7 @@ def report_accuracy(stats: list[list[str]], limits: list[int]) -> None:
     every = (0, 1, 2, 3)
     show("streak, all nodes", 0, (0, 1, 2), every)
     show("move count, all nodes", 1, (0, 1, 2), every)
+    show("move count, PV nodes", 1, (0,), every)
     for node in range(3):
         show(f"streak, {names[node]} nodes", 0, (node,), every)
     for band, text in enumerate(("2-3", "4-6", "7-10", "11+")):
@@ -139,6 +140,7 @@ def main() -> None:
                         help="measure fail-low accuracy on the unchanged search")
     parser.add_argument("--reference", type=int, default=0,
                         help="also compare best moves with an unchanged search to this depth")
+    parser.add_argument("--pv-only", action="store_true", help="apply the rule at PV nodes only")
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
     fens = pick(args.set, args.count)
@@ -157,10 +159,14 @@ def main() -> None:
         reference = pool.submit(run, args.engine, fens, args.reference, {}) \
             if args.reference else None
         base_job = pool.submit(run, args.engine, fens, top, {})
-        jobs = {n: pool.submit(run, args.engine, fens, top, {"SF_LMR_STREAK": str(n)})
+        pv = {"SF_LMR_STREAK_PV": "1"} if args.pv_only else {}
+        jobs = {n: pool.submit(run, args.engine, fens, top, {"SF_LMR_STREAK": str(n), **pv})
                 for n in args.limits}
+        # An unchanged search with another hash size shows how large pure noise is.
+        control_job = pool.submit(run, args.engine, fens, top, {}, 24)
         base = base_job.result()[0]
         found = {n: job.result()[0] for n, job in jobs.items()}
+        control = control_job.result()[0]
         deep = reference.result()[0] if reference else None
 
     if args.json:
@@ -173,12 +179,13 @@ def main() -> None:
     for depth in args.depths:
         print(f"\ndepth {depth}: baseline nodes {sum(b[depth][0] for b in base if depth in b)}"
               + (f", agrees with depth {args.reference} on {agree(base, depth)}" if deep else ""))
-        for n in args.limits:
-            r = compare(base, found[n], depth)
-            print(f"  n={n:2d}: total nodes {r['total']:+7.2%}  per position {r['geo']:+7.2%} "
+        for n in [*args.limits, "control"]:
+            results = control if n == "control" else found[n]
+            r = compare(base, results, depth)
+            print(f"  n={n:>2}: total nodes {r['total']:+7.2%}  per position {r['geo']:+7.2%} "
                   f"[{r['lo']:+.1%}, {r['hi']:+.1%}]  "
                   f"best-move changes {r['moves']}/{r['positions']}"
-                  + (f"  agrees with deep {agree(found[n], depth)}" if deep else ""))
+                  + (f"  agrees with deep {agree(results, depth)}" if deep else ""))
 
 
 if __name__ == "__main__":
