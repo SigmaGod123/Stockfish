@@ -89,6 +89,36 @@ constexpr u64 NODES_LIMIT_OUTPUT = 10'000'000;
 constexpr int SEARCHEDLIST_CAPACITY = 32;
 using SearchedList                  = ValueList<Move, SEARCHEDLIST_CAPACITY>;
 
+// Local tuning support. SF_LMR_STREAK=n adds one ply of LMR reduction once the last
+// n searched siblings all failed low. SF_LMR_STREAK_COLLECT counts LMR outcomes by
+// streak length and by move count. The search is unchanged when neither is set.
+constexpr int STREAK_BUCKETS = 64;
+constexpr int STREAK_DEPTHS  = 4;
+
+// [streak or moveCount][PV, cut, all][depth band][bucket][fail low, fail high]
+std::atomic<u64> lmrOutcome[2][3][STREAK_DEPTHS][STREAK_BUCKETS][2]{};
+
+int streak_limit() {
+    static const int n = [] {
+        const char* text = std::getenv("SF_LMR_STREAK");
+        return text ? std::atoi(text) : 1000;
+    }();
+    return n;
+}
+
+bool streak_collect() {
+    static const bool collect = std::getenv("SF_LMR_STREAK_COLLECT") != nullptr;
+    return collect;
+}
+
+void record_lmr(int node, Depth depth, int streak, int moveCount, bool failHigh) {
+    const int band = depth <= 3 ? 0 : depth <= 6 ? 1 : depth <= 10 ? 2 : 3;
+    const int bucket[2] = {std::min(streak, STREAK_BUCKETS - 1),
+                           std::min(moveCount, STREAK_BUCKETS - 1)};
+    for (int i = 0; i < 2; ++i)
+        lmrOutcome[i][node][band][bucket[i]][failHigh].fetch_add(1, std::memory_order_relaxed);
+}
+
 // Reductions lookup table indexed by depth or move number.
 const std::array<int, MAX_MOVES> reductions = [] {
     std::array<int, MAX_MOVES> table{};
@@ -1235,7 +1265,8 @@ moves_loop:  // When in check, search starts here
 
     value = bestValue;
 
-    int moveCount = 0;
+    int moveCount     = 0;
+    int failLowStreak = 0;
 
     // Step 14. Loop through all legal moves until no moves remain
     // or a beta cutoff occurs.
@@ -1480,13 +1511,20 @@ moves_loop:  // When in check, search starts here
             if (allNode)
                 r += r * 268 / (256 * depth + 286);
 
+            // Increase reduction if the last n searched siblings all failed low
+            if (failLowStreak >= streak_limit())
+                r += 1024;
+
             // When seeking a mate, reduce non-checking moves more and checking moves less
             if (seekMate && r > 0)
                 r += (givesCheck ? -r : r) / 4;
         }
 
+        const bool  lmrApplied = depth >= 2 && moveCount > 1;
+        const Depth lmrDepthIn = depth;
+
         // Apply the computed LMR
-        if (depth >= 2 && moveCount > 1)
+        if (lmrApplied)
         {
             // In general we want to cap the LMR depth search at newDepth, but when
             // reduction is negative, we allow this move a limited search extension
@@ -1561,6 +1599,12 @@ moves_loop:  // When in check, search starts here
         // principal variation or transposition table.
         if (threads.stop.load(std::memory_order_relaxed))
             return VALUE_ZERO;
+
+        if (streak_collect() && lmrApplied)
+            record_lmr(PvNode ? 0 : cutNode ? 1 : 2, lmrDepthIn, failLowStreak, moveCount,
+                       value > alpha);
+
+        failLowStreak = value > alpha ? 0 : failLowStreak + 1;
 
         if (rootNode)
         {
@@ -1949,6 +1993,24 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     // The search is now complete
     assert(-VALUE_INFINITE < bestValue && bestValue < VALUE_INFINITE);
     return bestValue;
+}
+
+void Search::print_lmr_streak() {
+    if (!streak_collect())
+        return;
+    std::cout << "info string lmr_streak";
+    for (int i = 0; i < 2; ++i)
+        for (int node = 0; node < 3; ++node)
+            for (int band = 0; band < STREAK_DEPTHS; ++band)
+                for (int b = 0; b < STREAK_BUCKETS; ++b)
+                {
+                    const u64 low  = lmrOutcome[i][node][band][b][0].exchange(0);
+                    const u64 high = lmrOutcome[i][node][band][b][1].exchange(0);
+                    if (low + high)
+                        std::cout << ' ' << i << ':' << node << ':' << band << ':' << b << ':'
+                                  << low << ':' << high;
+                }
+    std::cout << std::endl;
 }
 
 int Search::Worker::reduction(bool i, Depth d, int mn) const {

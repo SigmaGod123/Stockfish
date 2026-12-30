@@ -389,6 +389,9 @@ struct ConthistBonus {
 };
 
 
+// Local tuning support: prints LMR outcomes when SF_LMR_STREAK_COLLECT is set.
+void print_lmr_streak();
+
 }  // namespace Search
 
 }  // namespace Stockfish
