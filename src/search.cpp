@@ -1480,6 +1480,13 @@ moves_loop:  // When in check, search starts here
             if (allNode)
                 r += r * 268 / (256 * depth + 286);
 
+            // Reduce more when our static evaluation did not improve
+            if (!opponentWorsening && !ss->inCheck && is_valid(ss->staticEval)
+                && is_valid((ss - 1)->staticEval))
+            {
+                r += 512;
+            }
+
             // When seeking a mate, reduce non-checking moves more and checking moves less
             if (seekMate && r > 0)
                 r += (givesCheck ? -r : r) / 4;
