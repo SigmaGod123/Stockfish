@@ -1884,6 +1884,10 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
             if (!capture)
                 continue;
 
+            // After the fourth capture, only search captures that win material
+            if (!ss->inCheck && moveCount > 4 && !pos.see_ge(move, 1))
+                continue;
+
             // Do not search moves with bad enough SEE values
             if (!pos.see_ge(move, -74))
                 continue;
