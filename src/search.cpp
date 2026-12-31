@@ -1284,8 +1284,9 @@ moves_loop:  // When in check, search starts here
         if (!rootNode && pos.non_pawn_material(us) && bestValue != -VALUE_INFINITE
             && !is_loss(bestValue))
         {
-            // Skip quiet moves if movecount exceeds our threshold
-            if (moveCount >= (3 + depth * depth) / (2 - improving))
+            // Skip quiet moves if movecount exceeds our threshold.
+            // Cut nodes are expected to fail high early, so prune quiets sooner.
+            if (moveCount >= (3 + depth * depth) / (2 - improving) / (1 + cutNode))
                 mp.skip_quiet_moves();
 
             // Reduced depth of the next LMR search
