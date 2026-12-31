@@ -1778,7 +1778,10 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
 
     // Step 2. Check for an immediate draw or maximum ply reached
     if (pos.is_draw(ss->ply) || ss->ply >= MAX_PLY)
+    {
+        ss->evalReady = false;
         return (ss->ply >= MAX_PLY && !ss->inCheck) ? evaluate(pos) : VALUE_DRAW;
+    }
 
     assert(0 <= ss->ply && ss->ply < MAX_PLY);
 
@@ -1794,7 +1797,10 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     // At non-PV nodes we check for an early TT cutoff
     if (!PvNode && ttData.depth >= DEPTH_QS && is_valid(ttData.value)
         && (ttData.bound & (ttData.value >= beta ? BOUND_LOWER : BOUND_UPPER)))
+    {
+        ss->evalReady = false;
         return ttData.value;
+    }
 
     // Step 4. Static evaluation of the position
     Value unadjustedStaticEval = VALUE_NONE;
@@ -1804,8 +1810,12 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     {
         const auto correctionValue = correction_value(*this, pos, ss);
 
-        // Never assume anything about values stored in TT
-        unadjustedStaticEval = is_valid(ttData.eval) ? ttData.eval : evaluate(pos);
+        // Reuse the evaluation already computed after the capture, if the parent stored one.
+        const bool reused    = ss->evalReady;
+        ss->evalReady        = false;
+        unadjustedStaticEval = reused                ? ss->staticEval
+                             : is_valid(ttData.eval) ? ttData.eval
+                                                     : evaluate(pos);
         ss->staticEval       = to_corrected_static_eval(unadjustedStaticEval, correctionValue);
 
         // ttValue can be used as a better position evaluation
@@ -1891,6 +1901,26 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
 
         // Step 7. Make and search the move
         do_move(pos, move, givesCheck, capture, *ss);
+
+        // A capture whose static evaluation falls well below both the previous
+        // evaluation and alpha is unlikely to raise alpha, so skip the subtree.
+        // The evaluation is kept for the child, so this does not evaluate twice.
+        if (!ss->inCheck && !givesCheck && !pos.checkers() && is_valid(ss->staticEval))
+        {
+            const auto childKey                     = pos.key();
+            auto [childHit, childData, childWriter] = tt.probe(childKey);
+            const Value raw = is_valid(childData.eval) ? childData.eval : evaluate(pos);
+            const Value childEval =
+              to_corrected_static_eval(raw, correction_value(*this, pos, ss + 1));
+            if (ss->staticEval + childEval > 192 && -childEval <= alpha)
+            {
+                undo_move(pos, move);
+                continue;
+            }
+
+            (ss + 1)->staticEval = raw;
+            (ss + 1)->evalReady  = true;
+        }
 
         value = -qsearch<nodeType>(pos, ss + 1, -beta, -alpha);
         undo_move(pos, move);

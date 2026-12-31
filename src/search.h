@@ -104,6 +104,8 @@ struct Stack {
     int                       reduction;
     int                       priorNMPFailHigh;
     Value                     evalRecord;
+    // Set when the parent already evaluated this position after a capture.
+    bool evalReady;
 };
 
 
