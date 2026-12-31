@@ -1892,6 +1892,62 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
         // Step 7. Make and search the move
         do_move(pos, move, givesCheck, capture, *ss);
 
+        // Judge the capture after the opponent's cheapest recapture, not from
+        // the evaluation immediately after the capture. If that later evaluation
+        // has fallen well below both the evaluation before the capture and alpha,
+        // skip the capture.
+        if (!ss->inCheck && !givesCheck && !pos.checkers() && is_valid(ss->staticEval))
+        {
+            Move reply      = Move::none();
+            int  replyValue = 0;
+            for (const Move candidate : MoveList<CAPTURES>(pos))
+            {
+                if (candidate.to_sq() != move.to_sq() || !pos.legal(candidate))
+                    continue;
+                const int attacker = PieceValue[pos.moved_piece(candidate)];
+                if (reply == Move::none() || attacker < replyValue)
+                {
+                    reply      = candidate;
+                    replyValue = attacker;
+                }
+            }
+
+            if (reply != Move::none())
+            {
+                // Play the recapture on the board only. Search::do_move would
+                // count a node and overwrite the child stack slot.
+                const Move  savedMove    = (ss + 1)->currentMove;
+                auto* const savedHistory = (ss + 1)->continuationCorrectionHistory;
+                Dirties&    dirties      = accumulatorStack.push(pos);
+                pos.do_move(reply, pos.gives_check(reply), dirties, &sharedHistory);
+                (ss + 1)->currentMove = reply;
+                (ss + 1)->continuationCorrectionHistory =
+                  &continuationCorrectionHistory[pos.moved_piece(reply)][reply.to_sq()];
+
+                bool prune = false;
+                if (!pos.checkers())
+                {
+                    const auto replyKey      = pos.key();
+                    auto [hit, data, writer] = tt.probe(replyKey);
+                    const Value raw          = is_valid(data.eval) ? data.eval : evaluate(pos);
+                    const Value settled =
+                      to_corrected_static_eval(raw, correction_value(*this, pos, ss + 2));
+                    prune = ss->staticEval - settled > 128 && settled <= alpha;
+                }
+
+                pos.undo_move(reply);
+                accumulatorStack.pop();
+                (ss + 1)->currentMove                   = savedMove;
+                (ss + 1)->continuationCorrectionHistory = savedHistory;
+
+                if (prune)
+                {
+                    undo_move(pos, move);
+                    continue;
+                }
+            }
+        }
+
         value = -qsearch<nodeType>(pos, ss + 1, -beta, -alpha);
         undo_move(pos, move);
 
