@@ -389,6 +389,9 @@ struct ConthistBonus {
 };
 
 
+// Local tuning support: prints LMR gain counts when SF_LMR_GAIN_COLLECT is set.
+void print_lmr_gain();
+
 }  // namespace Search
 
 }  // namespace Stockfish

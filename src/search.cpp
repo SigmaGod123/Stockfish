@@ -89,6 +89,49 @@ constexpr u64 NODES_LIMIT_OUTPUT = 10'000'000;
 constexpr int SEARCHEDLIST_CAPACITY = 32;
 using SearchedList                  = ValueList<Move, SEARCHEDLIST_CAPACITY>;
 
+// Local tuning support. When the first LMR search of a heavily reduced move fails low,
+// but its score still rose far above the child's static evaluation, search the move
+// again at a depth that is SF_LMR_GAIN_PLIES plies less reduced. "Heavy" means a
+// reduction of more than SF_LMR_GAIN_RED plies, and "far" means more than
+// SF_LMR_GAIN_X. SF_LMR_GAIN_EVAL picks the child's static evaluation (1) or the
+// evaluation of the position before the move (0). SF_LMR_GAIN_COLLECT counts how often
+// each reduction and gain would qualify. The search is unchanged when SF_LMR_GAIN_X is
+// unset.
+constexpr int GAIN_BUCKETS = 24;
+// [reduction][PV, other][fail high] and [gain bucket][fail high]
+std::atomic<u64> gainByReduction[GAIN_BUCKETS][2][2]{};
+std::atomic<u64> gainByGain[2][GAIN_BUCKETS][2]{};
+std::atomic<u64> gainRefire[2]{};
+
+struct GainTune {
+    int  red, x, plies;
+    bool childEval, collect, enabled;
+};
+
+const GainTune& gain_tune() {
+    static const GainTune tune = [] {
+        auto get = [](const char* name, int fallback) {
+            const char* text = std::getenv(name);
+            return text ? std::atoi(text) : fallback;
+        };
+        GainTune t{get("SF_LMR_GAIN_RED", 2),
+                   get("SF_LMR_GAIN_X", 0),
+                   get("SF_LMR_GAIN_PLIES", 1),
+                   get("SF_LMR_GAIN_EVAL", 1) != 0,
+                   std::getenv("SF_LMR_GAIN_COLLECT") != nullptr,
+                   std::getenv("SF_LMR_GAIN_X") != nullptr};
+        return t;
+    }();
+    return tune;
+}
+
+// Score gain of a move from the point of view of the side that played it, measured
+// from the child's static evaluation or from the evaluation before the move.
+Value lmr_gain(const Stack* ss, Value before, Value value) {
+    const Value base = gain_tune().childEval ? -(ss + 1)->staticEval : before;
+    return is_valid(base) && is_valid(value) ? value - base : VALUE_NONE;
+}
+
 // Reductions lookup table indexed by depth or move number.
 const std::array<int, MAX_MOVES> reductions = [] {
     std::array<int, MAX_MOVES> table{};
@@ -1499,6 +1542,41 @@ moves_loop:  // When in check, search starts here
             value         = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, d, true);
             ss->reduction = 0;
 
+            // Re-search a reduced move whose score rose far above the static evaluation
+            const GainTune& gainTune  = gain_tune();
+            const Value     gain      = lmr_gain(ss, ss->staticEval, value);
+            const int       reduction = newDepth - d;
+
+            if ((gainTune.enabled || gainTune.collect) && value <= alpha && d < newDepth
+                && is_valid(gain) && !is_decisive(value) && reduction < GAIN_BUCKETS)
+            {
+                if (gainTune.collect)
+                {
+                    gainByReduction[reduction][PvNode][0].fetch_add(1, std::memory_order_relaxed);
+                    if (gain > 0)
+                    {
+                        const int bucket = std::min<int>(gain / 16, GAIN_BUCKETS - 1);
+                        gainByGain[0][bucket][0].fetch_add(1, std::memory_order_relaxed);
+                    }
+                }
+
+                if (gainTune.enabled && reduction > gainTune.red && gain > gainTune.x)
+                {
+                    d             = std::min(newDepth, d + gainTune.plies);
+                    ss->reduction = newDepth - d;
+                    value         = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, d, true);
+                    ss->reduction = 0;
+                    gainRefire[value > alpha].fetch_add(1, std::memory_order_relaxed);
+                }
+            }
+            else if (gainTune.collect && value > alpha && d < newDepth && is_valid(gain) && gain > 0
+                     && !is_decisive(value) && reduction < GAIN_BUCKETS)
+            {
+                gainByReduction[reduction][PvNode][1].fetch_add(1, std::memory_order_relaxed);
+                const int bucket = std::min<int>(gain / 16, GAIN_BUCKETS - 1);
+                gainByGain[0][bucket][1].fetch_add(1, std::memory_order_relaxed);
+            }
+
             // Do a full-depth search when reduced LMR search fails high
             // (*Scaler) Shallower searches here don't scale well
             if (value > alpha)
@@ -1949,6 +2027,32 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     // The search is now complete
     assert(-VALUE_INFINITE < bestValue && bestValue < VALUE_INFINITE);
     return bestValue;
+}
+
+void Search::print_lmr_gain() {
+    if (!gain_tune().collect)
+        return;
+    std::cout << "info string lmr_gain";
+    for (int r = 0; r < GAIN_BUCKETS; ++r)
+        for (int pv = 0; pv < 2; ++pv)
+            for (int high = 0; high < 2; ++high)
+            {
+                const u64 n = gainByReduction[r][pv][high].exchange(0);
+                if (n)
+                    std::cout << " r:" << r << ':' << pv << ':' << high << ':' << n;
+            }
+    for (int g = 0; g < GAIN_BUCKETS; ++g)
+    {
+        const u64 low  = gainByGain[0][g][0].exchange(0);
+        const u64 high = gainByGain[0][g][1].exchange(0);
+        if (low + high)
+            std::cout << " g:" << g << ':' << low << ':' << high;
+    }
+    const u64 stayed = gainRefire[0].exchange(0);
+    const u64 rose   = gainRefire[1].exchange(0);
+    if (stayed + rose)
+        std::cout << " f:" << stayed << ':' << rose;
+    std::cout << std::endl;
 }
 
 int Search::Worker::reduction(bool i, Depth d, int mn) const {
